@@ -14,7 +14,9 @@ crate-type = ["cdylib", "rlib"]
 [package.metadata.bundle]
 name = "RustyTranslate"
 identifier = "com.rustytranslate.app"
-icon = ["assets/icons/icon.png"]
+# Un formato por plataforma: png (Linux), ico (Windows), icns (macOS).
+# Solo el png hacia fallar cargo-bundle en macOS: "No matching IconType".
+icon = ["assets/icons/icon.png", "assets/icons/rustytranslate.ico", "assets/icons/rustytranslate.icns"]
 category = "public.app-category.utilities"
 short_description = "Traductor nativo offline con OCR integrado"
 long_description = """

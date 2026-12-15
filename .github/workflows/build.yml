@@ -224,6 +224,10 @@ jobs:
     name: Create Release
     needs: [build-windows, build-linux, build-macos, build-android]
     runs-on: ubuntu-latest
+    # Sin checkout: gh necesita el repo explicito o falla con
+    # "failed to run git: not a git repository" al hacer view/create/upload.
+    env:
+      GH_REPO: ${{ github.repository }}
     # always(): si macOS falla/cancela por runner no adquirido, el resto de
     # plataformas (exigidas aqui) deben publicar igualmente la release.
     if: ${{ always() && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' && needs.build-android.result == 'success' }}
