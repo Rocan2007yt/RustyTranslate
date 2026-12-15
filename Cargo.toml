@@ -1,6 +1,6 @@
 [package]
 name = "rustytranslate"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "RustyTranslate - Traductor nativo offline con OCR - Rust + egui + sherpa-onnx + argos-translate"
 license = "MIT OR Apache-2.0"
