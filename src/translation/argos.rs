@@ -74,6 +74,7 @@ impl ArgosBackend {
         let get_translator = translate.getattr("get_translation_from_codes")?;
         let translator = get_translator.call1((from.code(), to.code()))?;
 
+        let translator: PyObject = translator.unbind();
         *self.translator_cache.write() = Some(translator.clone_ref(py));
         *self.current_pair.write() = Some((from, to));
 

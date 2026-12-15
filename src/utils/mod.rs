@@ -1,6 +1,7 @@
 //! Utilidades varias
 
 pub mod image;
+#[cfg(feature = "global-hotkeys")]
 pub mod shortcuts;
 pub mod logging;
 

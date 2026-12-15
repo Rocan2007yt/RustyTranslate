@@ -3,11 +3,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{anyhow, Context, Result};
-use ort::session::{Session, SessionBuilder};
-use ort::GraphOptimizationLevel;
+use anyhow::{anyhow, Result};
+use ort::session::{builder::GraphOptimizationLevel, Session};
 use tokenizers::Tokenizer;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 use crate::lang::Language;
 use crate::settings::ModelManager;
@@ -22,9 +21,19 @@ pub struct OpusOnnxBackend {
 }
 
 struct OpusSession {
-    session: Session,
+    // ort 2.x: Session no es Clone y run() exige &mut -> Arc<Mutex<...>>
+    session: Arc<parking_lot::Mutex<Session>>,
     input_names: Vec<String>,
     output_names: Vec<String>,
+}
+
+/// Entorno global de ONNX Runtime (ort 2.x lo exige para crear sesiones).
+fn ort_environment() -> Result<&'static ort::environment::Environment> {
+    static ENV: std::sync::OnceLock<Option<ort::environment::Environment>> =
+        std::sync::OnceLock::new();
+    ENV.get_or_init(|| ort::init().build().ok())
+        .as_ref()
+        .ok_or_else(|| anyhow!("No se pudo inicializar ONNX Runtime"))
 }
 
 impl OpusOnnxBackend {
@@ -44,7 +53,7 @@ impl OpusOnnxBackend {
             let sessions = self.sessions.read();
             if let Some(session) = sessions.get(&key) {
                 return Ok(OpusSession {
-                    session: session.session.clone(),
+                    session: Arc::clone(&session.session),
                     input_names: session.input_names.clone(),
                     output_names: session.output_names.clone(),
                 });
@@ -52,23 +61,32 @@ impl OpusOnnxBackend {
         }
 
         let model_filename = format!("opus-mt-{}-{}.onnx", from.code(), to.code());
-        let model_path = self.model_manager.get_translation_model_path(&model_filename)
+        let model_path = self.model_manager.find_model_path(&model_filename)
             .ok_or_else(|| anyhow!("Modelo OPUS-MT no encontrado: {}", model_filename))?;
 
         let tokenizer_filename = format!("opus-mt-{}-{}-tokenizer.json", from.code(), to.code());
-        let tokenizer_path = self.model_manager.get_translation_model_path(&tokenizer_filename)
+        let tokenizer_path = self.model_manager.find_model_path(&tokenizer_filename)
             .ok_or_else(|| anyhow!("Tokenizer OPUS-MT no encontrado: {}", tokenizer_filename))?;
 
-        let session = SessionBuilder::new()?
-            .with_optimization_level(GraphOptimizationLevel::Level3)?
-            .with_intra_threads(self.settings.num_threads as i32)?
-            .commit_from_file(model_path)?;
+        let env = ort_environment()?;
+        // ort::Error no es Send+Sync en rc.15: convertir a String vía anyhow
+        let mut builder = Session::builder(env)
+            .map_err(|e| anyhow!("Error creando sesión ONNX: {e}"))?;
+        builder = builder
+            .with_optimization_level(GraphOptimizationLevel::Level3)
+            .map_err(|e| anyhow!("Error creando sesión ONNX: {e}"))?;
+        builder = builder
+            .with_intra_threads(self.settings.num_threads)
+            .map_err(|e| anyhow!("Error creando sesión ONNX: {e}"))?;
+        let session = builder
+            .commit_from_file(&model_path)
+            .map_err(|e| anyhow!("Error cargando modelo ONNX: {e}"))?;
 
-        let input_names = session.inputs.iter().map(|i| i.name.clone()).collect();
-        let output_names = session.outputs.iter().map(|o| o.name.clone()).collect();
+        let input_names: Vec<String> = session.inputs().iter().map(|i| i.name().to_string()).collect();
+        let output_names: Vec<String> = session.outputs().iter().map(|o| o.name().to_string()).collect();
 
         let opus_session = OpusSession {
-            session,
+            session: Arc::new(parking_lot::Mutex::new(session)),
             input_names,
             output_names,
         };
@@ -78,7 +96,7 @@ impl OpusOnnxBackend {
         let tokenizer = Arc::new(tokenizer);
 
         self.sessions.write().insert(key.clone(), OpusSession {
-            session: opus_session.session.clone(),
+            session: Arc::clone(&opus_session.session),
             input_names: opus_session.input_names.clone(),
             output_names: opus_session.output_names.clone(),
         });
@@ -147,14 +165,17 @@ impl crate::translation::TranslationBackend for OpusOnnxBackend {
 
         let input_tensor = ort::value::Tensor::from_array((vec![1, input_len], input_ids))?;
 
-        let outputs = session.session.run(ort::inputs![
+        let mut session_guard = session.session.lock();
+        let outputs = session_guard.run(ort::inputs![
             &session.input_names[0] => input_tensor
         ])?;
 
-        let output_tensor = outputs[0].try_extract_tensor::<i64>()?;
-        let output_data = output_tensor.view().as_slice().unwrap();
-
-        let output_ids: Vec<i64> = output_data[..output_data.len() / output_tensor.shape()[0]].to_vec();
+        let (shape, output_data) = outputs[0].try_extract_tensor::<i64>()?;
+        let batch: usize = shape.first().copied().unwrap_or(1).max(1) as usize;
+        let seq_len = output_data.len() / batch;
+        let output_ids: Vec<i64> = output_data[..seq_len].to_vec();
+        drop(outputs);
+        drop(session_guard);
         let translated = self.detokenize(tokenizer, &output_ids)?;
 
         debug!("OPUS-MT: {} -> {}: {} chars -> {} chars", from.code(), to.code(), text.len(), translated.len());

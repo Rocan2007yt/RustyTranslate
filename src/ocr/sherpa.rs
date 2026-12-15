@@ -136,12 +136,14 @@ impl OcrEngine for SherpaOcr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ocr::OcrConfig;
     use std::path::PathBuf;
 
     #[test]
     fn test_sherpa_creation() {
-        let ocr = SherpaOcr::new(PathBuf::from("assets/models/ocr"), OcrConfig::default());
+        let ocr = SherpaOcr::new(
+            PathBuf::from("assets/models/ocr"),
+            crate::settings::OcrSettings::default().into(),
+        );
         assert_eq!(ocr.name(), "sherpa-onnx PP-OCRv4");
     }
 }

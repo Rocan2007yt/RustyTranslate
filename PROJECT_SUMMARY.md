@@ -1,10 +1,10 @@
-# Traductor Rust - Resumen del Proyecto
+﻿# RustyTranslate - Resumen del Proyecto
 
 ## ✅ Lo que se ha creado
 
 ### Estructura del proyecto completa
 ```
-traductor-rust/
+rustytranslate/
 ├── Cargo.toml                 # Configuración de dependencias
 ├── build.rs                   # Descarga automática de modelos
 ├── README.md                  # Documentación
@@ -138,7 +138,7 @@ python -m argos.package.install /ruta/al/modelo.argosmodel
 cargo build --release
 
 # Ejecutar
-./target/release/traductor-rust
+./target/release/rustytranslate
 ```
 
 ## 📝 Notas adicionales

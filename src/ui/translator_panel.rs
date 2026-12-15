@@ -86,6 +86,7 @@ impl TranslatorPanel {
 
                 ui.horizontal(|ui| {
                     if ui.button("📋 Pegar").clicked() {
+                        #[cfg(not(target_os = "android"))]
                         if let Ok(mut clipboard) = arboard::Clipboard::new() {
                             if let Ok(text) = clipboard.get_text() {
                                 self.source_text = text;
@@ -170,9 +171,12 @@ impl TranslatorPanel {
 
     fn copy_translation(&self, text: &str, state: &AppState) {
         if text.is_empty() { return; }
+        #[cfg(not(target_os = "android"))]
         if let Ok(mut clipboard) = arboard::Clipboard::new() {
             clipboard.set_text(text.to_string()).ok();
         }
+        #[cfg(target_os = "android")]
+        let _ = state;
     }
 
     fn save_to_history(&self, state: &AppState, source: &str, translated: &str, from: Language, to: Language, source_type: SourceType) {

@@ -94,7 +94,7 @@ impl Translator {
         model_manager: Arc<ModelManager>,
         cache: Arc<TranslationCache>,
     ) -> Self {
-        let primary = Self::create_backend(settings.engine, &model_manager, &settings);
+        let primary = Self::create_backend(settings.engine, model_manager.clone(), &settings);
         let fallback = if settings.engine != TranslationEngine::Auto {
             None
         } else {
@@ -117,7 +117,7 @@ impl Translator {
 
     fn create_backend(
         engine: TranslationEngine,
-        model_manager: &ModelManager,
+        model_manager: Arc<ModelManager>,
         settings: &TranslationSettings,
     ) -> Box<dyn TranslationBackend> {
         match engine {

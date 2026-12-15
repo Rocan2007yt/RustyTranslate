@@ -9,7 +9,7 @@ use tracing::{debug, info, warn};
 
 use crate::generated::model_paths;
 use crate::lang::{Language, LanguageDetector};
-use crate::ocr::{OcrEngine, sherpa::SherpaOcr};
+use crate::ocr::{OcrEngine, OcrFactory};
 use crate::settings::{AppSettings, ModelManager};
 use crate::translation::{TranslationCache, Translator};
 use crate::ui::{
@@ -81,10 +81,8 @@ impl TraductorApp {
             translation_cache.clone(),
         ));
 
-        let ocr_engine: Arc<dyn OcrEngine> = Arc::new(SherpaOcr::new(
-            model_paths::OCR_MODELS_DIR.into(),
-            settings.read().ocr.clone().into(),
-        ));
+        let ocr_engine: Arc<dyn OcrEngine> =
+            OcrFactory::create(settings.read().ocr.clone());
 
         let history = Arc::new(RwLock::new(Self::load_history()));
 
@@ -122,11 +120,29 @@ impl TraductorApp {
         }
     }
 
+    fn history_path() -> std::path::PathBuf {
+        AppSettings::data_dir()
+            .unwrap_or_else(|_| std::path::PathBuf::from("RustyTranslate"))
+            .join("history.msgpack")
+    }
+
     fn load_history() -> Vec<TranslationRecord> {
-        let history_path = dirs::data_local_dir()
-            .unwrap_or_else(|| std::path::PathBuf::from("."))
-            .join("TraductorRust")
-            .join("history.msgpack");
+        let history_path = Self::history_path();
+
+        // Migración: historial de la época "TraductorRust" (data_local_dir)
+        if !history_path.exists() {
+            let legacy_path = dirs::data_local_dir()
+                .unwrap_or_else(|| std::path::PathBuf::from("."))
+                .join("TraductorRust")
+                .join("history.msgpack");
+            if legacy_path.exists() {
+                if let Some(parent) = history_path.parent() {
+                    std::fs::create_dir_all(parent).ok();
+                }
+                std::fs::copy(&legacy_path, &history_path).ok();
+                info!("Historial migrado desde TraductorRust");
+            }
+        }
 
         if history_path.exists() {
             if let Ok(data) = std::fs::read(&history_path) {
@@ -140,10 +156,7 @@ impl TraductorApp {
     }
 
     fn save_history(&self) {
-        let history_path = dirs::data_local_dir()
-            .unwrap_or_else(|| std::path::PathBuf::from("."))
-            .join("TraductorRust")
-            .join("history.msgpack");
+        let history_path = Self::history_path();
 
         if let Some(parent) = history_path.parent() {
             std::fs::create_dir_all(parent).ok();
@@ -249,7 +262,7 @@ impl eframe::App for TraductorApp {
             .show(ctx, |ui| {
                 let mut ui_state = self.state.ui_state.write();
 
-                ui.heading("🌐 Traductor Rust");
+                ui.heading("🌐 RustyTranslate");
                 ui.separator();
 
                 // Panel buttons - use indices to avoid borrow checker issues
@@ -304,7 +317,7 @@ impl eframe::App for TraductorApp {
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                     ui.separator();
                     ui.small(format!("v{}", env!("CARGO_PKG_VERSION")));
-                    ui.hyperlink_to("GitHub", "https://github.com/tu-usuario/traductor-rust");
+                    ui.hyperlink_to("GitHub", "https://github.com/Rocan2007yt/traductor-rust");
                 });
             });
 
@@ -410,6 +423,12 @@ impl TraductorApp {
         self.toast_success("Idiomas intercambiados");
     }
 
+    #[cfg(target_os = "android")]
+    fn translate_clipboard(&self) {
+        self.toast_info("El portapapeles no está disponible en Android en esta versión");
+    }
+
+    #[cfg(not(target_os = "android"))]
     fn translate_clipboard(&self) {
         let mut clipboard = match arboard::Clipboard::new() {
             Ok(c) => c,
@@ -463,6 +482,12 @@ impl TraductorApp {
         self.toast_info("Captura de pantalla: usar Win+Shift+S (Windows) o Cmd+Shift+4 (Mac)");
     }
 
+    #[cfg(target_os = "android")]
+    fn handle_image_open_dialog(&self, _ui: &mut egui::Ui) {
+        self.toast_info("Abrir imágenes no está disponible en Android en esta versión");
+    }
+
+    #[cfg(not(target_os = "android"))]
     fn handle_image_open_dialog(&self, _ui: &mut egui::Ui) {
         if let Some(path) = rfd::FileDialog::new()
             .add_filter("Imágenes", &["png", "jpg", "jpeg", "bmp", "tiff", "webp", "gif"])
@@ -516,14 +541,14 @@ impl TraductorApp {
     }
 
     fn show_about_dialog(&self, ui: &mut egui::Ui, open: &mut bool) {
-        egui::Window::new("ℹ️ Acerca de Traductor Rust")
+        egui::Window::new("ℹ️ Acerca de RustyTranslate")
             .resizable(false)
             .collapsible(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ui.ctx(), |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(16.0);
-                    ui.heading("🌐 Traductor Rust");
+                    ui.heading("🌐 RustyTranslate");
                     ui.label(format!("Versión {}", env!("CARGO_PKG_VERSION")));
                     ui.add_space(8.0);
                     ui.separator();

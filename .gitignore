@@ -31,6 +31,13 @@ Thumbs.db
 *.deb
 *.rpm
 *.exe
+*.apk
+
+# Android (la .so se compila en CI/local con cargo-ndk y no se versiona)
+android/.gradle/
+android/app/build/
+android/app/src/main/jniLibs/arm64-v8a/*.so
+android/local.properties
 
 # Configuración local (contiene paths absolutos)
 settings.local.json

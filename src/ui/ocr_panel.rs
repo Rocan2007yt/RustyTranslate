@@ -56,6 +56,7 @@ impl OcrPanel {
         );
 
         // Manejar click
+        #[cfg(not(target_os = "android"))]
         if response.clicked() {
             if let Some(path) = rfd::FileDialog::new()
                 .add_filter("Imágenes", &["png", "jpg", "jpeg", "bmp", "tiff", "webp", "gif"])
@@ -68,6 +69,7 @@ impl OcrPanel {
         }
 
         // Manejar pegado
+        #[cfg(not(target_os = "android"))]
         ui.ctx().input(|i| {
             if i.modifiers.ctrl && i.key_pressed(egui::Key::V) {
                 if let Ok(mut clipboard) = arboard::Clipboard::new() {
@@ -191,6 +193,7 @@ impl OcrPanel {
 
             ui.horizontal(|ui| {
                 if ui.button("📋 Copiar").clicked() {
+                    #[cfg(not(target_os = "android"))]
                     if let Ok(mut clipboard) = arboard::Clipboard::new() {
                         clipboard.set_text(result.clone()).ok();
                     }

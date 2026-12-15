@@ -1,10 +1,16 @@
-# Traductor Rust 🌐
+<p align="center">
+  <img src="assets/banner.png" alt="RustyTranslate" width="100%">
+</p>
 
-Traductor nativo offline con OCR integrado, construido en Rust con egui, sherpa-onnx y argos-translate.
+<!-- Social preview de GitHub: subir assets/github-social.png en Settings -> Social preview (GitHub no lo lee del repo) -->
+
+# RustyTranslate 🌐
+
+Traductor nativo offline con OCR integrado, construido en Rust con egui, sherpa-onnx y argos-translate. Para Windows, macOS, Linux y Android.
 
 ![Rust](https://img.shields.io/badge/rust-1.75+-orange.svg)
 ![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)
-![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-lightgrey.svg)
 
 ## Características
 
@@ -25,21 +31,32 @@ Traductor nativo offline con OCR integrado, construido en Rust con egui, sherpa-
 ## Instalación
 
 ### Descargar binarios
-Ve a [Releases](https://github.com/tu-usuario/traductor-rust/releases) para descargar el instalador para tu plataforma:
-- Windows: `.msi` / `.exe`
-- macOS: `.dmg` / `.app`
-- Linux: `.AppImage` / `.deb` / `.rpm`
+Ve a [Releases](https://github.com/Rocan2007yt/traductor-rust/releases) para descargar el instalador para tu plataforma:
+- Windows: `.msi` (instalador)
+- macOS: `.dmg`
+- Linux: `.deb` / `.AppImage`
+- Android: `.apk` (arm64, instalable por sideload)
 
 ### Compilar desde fuente
 
 ```bash
 # Requisitos: Rust 1.75+, Python 3.8+ (para argos-translate)
-git clone https://github.com/tu-usuario/traductor-rust
+git clone https://github.com/Rocan2007yt/traductor-rust
 cd traductor-rust
 cargo build --release
 ```
 
-El binario estará en `target/release/traductor-rust` (o `traductor-rust.exe` en Windows).
+El binario estará en `target/release/rustytranslate` (o `rustytranslate.exe` en Windows). La app se muestra como **RustyTranslate** en todas las plataformas.
+
+Para el instalador/bundle de tu plataforma (requiere `cargo-bundle`):
+
+```bash
+# Pin 0.7.0: las versiones nuevas rompen el MSI (bug en la tabla Icon)
+cargo install cargo-bundle --version 0.7.0
+cargo bundle --release
+```
+
+Para el APK de Android, ver [`android/README.md`](android/README.md).
 
 ## Uso
 
@@ -59,8 +76,8 @@ Ejecuta la aplicación y usa la interfaz para:
 
 ### Línea de comandos (planeado)
 ```bash
-traductor-rust translate "Hola mundo" --from es --to en
-traductor-rust ocr imagen.png --translate --to en
+rustytranslate translate "Hola mundo" --from es --to en
+rustytranslate ocr imagen.png --translate --to en
 ```
 
 ## Arquitectura
@@ -105,21 +122,21 @@ traductor-rust ocr imagen.png --translate --to en
 
 ## Configuración
 
-La configuración se guarda en:
-- Windows: `%APPDATA%\TraductorRust\settings.json`
-- macOS: `~/Library/Application Support/TraductorRust/settings.json`
-- Linux: `~/.config/TraductorRust/settings.json`
+La configuración se guarda en los directorios estándar de `RustyTranslate` (vía `ProjectDirs`):
 
-Los modelos se descargan automáticamente en:
-- Windows: `%LOCALAPPDATA%\TraductorRust\models\`
-- macOS: `~/Library/Caches/TraductorRust/models/`
-- Linux: `~/.cache/TraductorRust/models/`
+- Windows: `%APPDATA%\com\rustytranslate\RustyTranslate\config\settings.json`
+- macOS: `~/Library/Application Support/com.rustytranslate.RustyTranslate/config/settings.json`
+- Linux: `~/.config/rustytranslate/RustyTranslate/config/settings.json`
+
+> **Migración:** si vienes de la versión llamada «Traductor Rust», tus ajustes, historial y modelos se migran automáticamente desde `TraductorRust` en el primer arranque.
+
+Los modelos se descargan automáticamente en los directorios de datos de la app.
 
 ## Desarrollo
 
 ### Estructura del proyecto
 ```
-traductor-rust/
+rustytranslate/
 ├── src/
 │   ├── main.rs              # Entry point
 │   ├── app.rs               # App state + eframe loop
@@ -170,6 +187,7 @@ cargo bundle --release
 - [x] Cache persistente de traducciones
 - [x] Historial con exportación
 - [x] Atajos globales
+- [x] Marca e icono RustyTranslate en Windows, macOS, Linux y Android (`.msi`/`.dmg`/`.deb`/`.apk`)
 - [ ] TTS (Text-to-Speech) integrado
 - [ ] Reconocimiento de voz (STT)
 - [ ] Plugin para navegadores

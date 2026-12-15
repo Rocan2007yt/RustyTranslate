@@ -1,9 +1,31 @@
 [package]
-name = "traductor-rust"
+name = "rustytranslate"
 version = "0.1.0"
 edition = "2021"
-description = "Traductor nativo offline con OCR - Rust + egui + sherpa-onnx + argos-translate"
+description = "RustyTranslate - Traductor nativo offline con OCR - Rust + egui + sherpa-onnx + argos-translate"
 license = "MIT OR Apache-2.0"
+
+[lib]
+name = "rustytranslate"
+# cdylib: librustytranslate.so para el APK de Android (GameActivity)
+crate-type = ["cdylib", "rlib"]
+
+# Empaquetado de escritorio (cargo bundle): .msi / .app / .deb / .AppImage
+[package.metadata.bundle]
+name = "RustyTranslate"
+identifier = "com.rustytranslate.app"
+icon = ["assets/icons/icon.png"]
+category = "public.app-category.utilities"
+short_description = "Traductor nativo offline con OCR integrado"
+long_description = """
+Traductor totalmente offline con OCR integrado, escrito en Rust con egui.
+Soporta Windows, macOS, Linux y Android. Sin conexion a internet:
+tus datos nunca salen de tu dispositivo.
+"""
+copyright = "Copyright (c) 2026 Rocan2007yt"
+
+[package.metadata.bundle.linux]
+startup_wm_class = "rustytranslate"
 
 [dependencies]
 # GUI
@@ -43,18 +65,31 @@ once_cell = "1.19"
 uuid = { version = "1.8", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "fs", "process", "signal"] }
-reqwest = { version = "0.12", features = ["blocking", "rustls-tls", "json", "multipart"] }
+# default-features=false: sin native-tls/openssl (rompe Android), solo rustls
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json", "multipart"] }
 lru = "0.12"
 async-trait = "0.1"
-rfd = "0.13"
 csv = "1.3"
-open = "4.0"
 which = "6.0"
 imageproc = "0.25"
 camino = "1.1"
 
+# Diálogos de archivo y apertura externa: no existen en Android
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rfd = "0.13"
+open = "4.0"
+
+# Android: GameActivity (winit/eframe) + entrypoint android_activity
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.29", features = ["android-game-activity"] }
+android-activity = { version = "0.6", features = ["game-activity"] }
+winit = "0.30"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
 [build-dependencies]
-reqwest = { version = "0.12", features = ["blocking", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 flate2 = "1.0"
 tar = "0.4"
 zip = "0.6"
@@ -79,6 +114,9 @@ camera = ["arboard"]
 
 # Feature para build mínimo en CI - solo core GUI + hotkeys + clipboard
 ci = ["global-hotkeys", "camera", "sherpa-ocr"]
+
+# Build Android (sin pyo3/global-hotkey: backends mock, UI táctil)
+android = []
 
 # Patch para fix de ab_glyph 0.2.32 - comentado temporalmente
 # [patch.crates-io]

@@ -15,14 +15,12 @@ permissions:
   contents: write
 
 env:
-  # Skip model downloads in CI
+  # Skip model downloads in CI (se descargan en runtime)
   SKIP_MODEL_DOWNLOAD: "1"
-  # Build with minimal features to avoid dependency conflicts
-  CARGO_BUILD_FEATURES: ""
 
 jobs:
   build-windows:
-    name: Build Windows
+    name: Build Windows (.msi)
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -34,30 +32,28 @@ jobs:
           toolchain: stable
           target: x86_64-pc-windows-msvc
 
+      # Pin 0.7.0: >=0.11 trae un bug en la tabla Icon del MSI ("Name" is not a valid value for column "Data")
+      - name: Install cargo-bundle
+        run: cargo install cargo-bundle --version 0.7.0
+
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           key: windows-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Build release (minimal features)
-        run: cargo build --release --no-default-features --features ci
+      - name: Bundle release (.msi)
+        run: cargo bundle --release --no-default-features --features ci --format msi
         env:
           CARGO_TERM_COLOR: always
 
-      - name: Strip binary (optional, reduces size)
+      - name: Rename artifact
+        shell: pwsh
         run: |
-          if (Test-Path "target/release/traductor-rust.exe") {
-            strip target/release/traductor-rust.exe
-          }
-
-      - name: Create release archive
-        run: |
-          $version = "${{ github.ref_name }}"
-          $version = $version.TrimStart('v')
-          $archive = "traductor-rust-v$version-windows-x64.zip"
-          Compress-Archive -Path "target/release/traductor-rust.exe" -DestinationPath $archive -Force
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          $msi = Get-ChildItem target/release/bundle/msi/*.msi | Select-Object -First 1
+          $archive = "rustytranslate-v$version-windows-x64.msi"
+          Copy-Item $msi.FullName $archive
           echo "ARCHIVE=$archive" >> $env:GITHUB_ENV
-          echo "VERSION=$version" >> $env:GITHUB_ENV
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -67,7 +63,7 @@ jobs:
           retention-days: 30
 
   build-linux:
-    name: Build Linux
+    name: Build Linux (.deb)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -84,24 +80,27 @@ jobs:
           toolchain: stable
           target: x86_64-unknown-linux-gnu
 
+      # Pin 0.7.0: >=0.11 trae un bug en la tabla Icon del MSI ("Name" is not a valid value for column "Data")
+      - name: Install cargo-bundle
+        run: cargo install cargo-bundle --version 0.7.0
+
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           key: linux-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Build release (minimal features)
-        run: cargo build --release --no-default-features --features ci
+      - name: Bundle release (.deb)
+        run: cargo bundle --release --no-default-features --features ci --format deb
         env:
           CARGO_TERM_COLOR: always
 
-      - name: Create release archive
+      - name: Rename artifact
         run: |
-          VERSION="${{ github.ref_name }}"
-          VERSION="${VERSION#v}"
-          ARCHIVE="traductor-rust-v${VERSION}-linux-x64.tar.gz"
-          tar -czf "$ARCHIVE" -C target/release traductor-rust
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          DEB=$(ls target/release/bundle/deb/*.deb | head -n1)
+          ARCHIVE="rustytranslate-v${VERSION}-linux-x64.deb"
+          cp "$DEB" "$ARCHIVE"
           echo "ARCHIVE=$ARCHIVE" >> $GITHUB_ENV
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -111,7 +110,7 @@ jobs:
           retention-days: 30
 
   build-macos:
-    name: Build macOS
+    name: Build macOS (.dmg)
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -123,24 +122,27 @@ jobs:
           toolchain: stable
           target: x86_64-apple-darwin
 
+      # Pin 0.7.0: >=0.11 trae un bug en la tabla Icon del MSI ("Name" is not a valid value for column "Data")
+      - name: Install cargo-bundle
+        run: cargo install cargo-bundle --version 0.7.0
+
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           key: macos-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Build release (minimal features)
-        run: cargo build --release --no-default-features --features ci
+      - name: Bundle release (.dmg)
+        run: cargo bundle --release --no-default-features --features ci --format osx
         env:
           CARGO_TERM_COLOR: always
 
-      - name: Create release archive
+      - name: Rename artifact
         run: |
-          VERSION="${{ github.ref_name }}"
-          VERSION="${VERSION#v}"
-          ARCHIVE="traductor-rust-v${VERSION}-macos-x64.tar.gz"
-          tar -czf "$ARCHIVE" -C target/release traductor-rust
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          DMG=$(find target/release/bundle -name '*.dmg' | head -n1)
+          ARCHIVE="rustytranslate-v${VERSION}-macos-x64.dmg"
+          cp "$DMG" "$ARCHIVE"
           echo "ARCHIVE=$ARCHIVE" >> $GITHUB_ENV
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -149,9 +151,72 @@ jobs:
           path: ${{ env.ARCHIVE }}
           retention-days: 30
 
+  build-android:
+    name: Build Android (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK + NDK 26
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0 ndk;26.3.11579264'
+
+      - name: Install Rust (target Android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          target: aarch64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: android-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Build Rust library (.so)
+        run: cargo ndk -t arm64-v8a build --release --no-default-features --features android --lib
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/26.3.11579264
+
+      - name: Copy .so to jniLibs
+        run: |
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release/librustytranslate.so android/app/src/main/jniLibs/arm64-v8a/
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build APK (debug-signed, instalable)
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Rename artifact
+        run: |
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          ARCHIVE="rustytranslate-v${VERSION}-android-arm64.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$ARCHIVE"
+          echo "ARCHIVE=$ARCHIVE" >> $GITHUB_ENV
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64
+          path: ${{ env.ARCHIVE }}
+          retention-days: 30
+
   release:
     name: Create Release
-    needs: [build-windows, build-linux, build-macos]
+    needs: [build-windows, build-linux, build-macos, build-android]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     steps:
@@ -173,7 +238,9 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: |
-            artifacts/traductor-rust-*.zip
-            artifacts/traductor-rust-*.tar.gz
+            artifacts/rustytranslate-*.msi
+            artifacts/rustytranslate-*.deb
+            artifacts/rustytranslate-*.dmg
+            artifacts/rustytranslate-*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

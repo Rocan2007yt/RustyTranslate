@@ -19,7 +19,7 @@ pub fn init_logging(log_dir: Option<PathBuf>, log_level: &str) -> WorkerGuard {
 
     let (file_layer, guard) = if let Some(dir) = log_dir {
         std::fs::create_dir_all(&dir).ok();
-        let file_appender = tracing_appender::rolling::daily(dir, "traductor-rust.log");
+        let file_appender = tracing_appender::rolling::daily(dir, "rustytranslate.log");
         let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
 
         let file_layer = fmt::layer()
@@ -65,7 +65,7 @@ pub fn init_simple_logging(log_level: &str) {
 
 /// Obtener directorio de logs
 pub fn get_log_dir() -> Option<PathBuf> {
-    directories::ProjectDirs::from("com", "traductor-rust", "TraductorRust")
+    directories::ProjectDirs::from("com", "rustytranslate", "RustyTranslate")
         .map(|dirs| dirs.cache_dir().join("logs"))
 }
 

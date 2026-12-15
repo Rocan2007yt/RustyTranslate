@@ -39,6 +39,19 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/");
 
+    // Windows: icono del ejecutable (.exe) desde el logo pack
+    #[cfg(windows)]
+    if env::var("TARGET").map(|t| t.contains("windows")).unwrap_or(false) {
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon("assets/icons/rustytranslate.ico");
+        res.set("ProductName", "RustyTranslate");
+        res.set("FileDescription", "RustyTranslate - Traductor offline con OCR");
+        res.set("LegalCopyright", "Copyright (c) 2026 Rocan2007yt");
+        if let Err(e) = res.compile() {
+            println!("cargo:warning=winresource: {e}");
+        }
+    }
+
     let out_dir = env::var("OUT_DIR").unwrap();
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
     let models_dir = Path::new(&manifest_dir).join(MODELS_DIR);
@@ -175,12 +188,12 @@ fn copy_models_to_out_dir(translation_dir: &Path, ocr_dir: &Path, out_dir: &Path
 }
 
 fn generate_model_paths(translation_dir: &Path, ocr_dir: &Path) {
-    let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
-    let out_dir = Path::new(&manifest_dir).join("src").join("generated");
+    // Escribir en OUT_DIR: nunca en src/ (evita rutas absolutas commiteadas)
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
 
     fs::create_dir_all(&out_dir).ok();
 
-    let mut content = String::from("//! Rutas de modelos generadas automáticamente por build.rs\n//! NO EDITAR MANUALMENTE\n\n");
+    let mut content = String::from("// Rutas de modelos generadas automáticamente por build.rs\n// NO EDITAR MANUALMENTE\n\n");
 
     content.push_str(&format!(
         "pub const TRANSLATION_MODELS_DIR: &str = \"{}\";\n",

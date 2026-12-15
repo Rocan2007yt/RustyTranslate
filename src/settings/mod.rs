@@ -61,22 +61,63 @@ impl AppSettings {
         Ok(())
     }
 
+    fn project_dirs() -> Result<ProjectDirs> {
+        ProjectDirs::from("com", "rustytranslate", "RustyTranslate")
+            .ok_or_else(|| anyhow::anyhow!("No se pudieron determinar los directorios del proyecto"))
+    }
+
+    fn legacy_project_dirs() -> Option<ProjectDirs> {
+        // Nombre anterior a RustyTranslate: se migra en el primer arranque
+        ProjectDirs::from("com", "traductor-rust", "TraductorRust")
+    }
+
+    /// Copia recursivamente los ficheros que falten en `dst` desde `src`
+    /// (migración TraductorRust -> RustyTranslate, idempotente).
+    fn migrate_legacy_dir(dst: &std::path::Path, src: &std::path::Path) {
+        if !src.is_dir() {
+            return;
+        }
+        if std::fs::create_dir_all(dst).is_err() {
+            return;
+        }
+        if let Ok(entries) = std::fs::read_dir(src) {
+            for entry in entries.flatten() {
+                let from = entry.path();
+                let to = dst.join(entry.file_name());
+                if from.is_dir() {
+                    Self::migrate_legacy_dir(&to, &from);
+                } else if !to.exists() {
+                    std::fs::copy(&from, &to).ok();
+                }
+            }
+        }
+    }
+
     fn config_dir() -> Result<PathBuf> {
-        let proj_dirs = ProjectDirs::from("com", "traductor-rust", "TraductorRust")
-            .ok_or_else(|| anyhow::anyhow!("No se pudo determinar directorio de configuración"))?;
-        Ok(proj_dirs.config_dir().to_path_buf())
+        let proj_dirs = Self::project_dirs()?;
+        let new_dir = proj_dirs.config_dir().to_path_buf();
+        if let Some(legacy) = Self::legacy_project_dirs() {
+            Self::migrate_legacy_dir(&new_dir, legacy.config_dir());
+        }
+        Ok(new_dir)
     }
 
     pub fn data_dir() -> Result<PathBuf> {
-        let proj_dirs = ProjectDirs::from("com", "traductor-rust", "TraductorRust")
-            .ok_or_else(|| anyhow::anyhow!("No se pudo determinar directorio de datos"))?;
-        Ok(proj_dirs.data_dir().to_path_buf())
+        let proj_dirs = Self::project_dirs()?;
+        let new_dir = proj_dirs.data_dir().to_path_buf();
+        if let Some(legacy) = Self::legacy_project_dirs() {
+            Self::migrate_legacy_dir(&new_dir, legacy.data_dir());
+        }
+        Ok(new_dir)
     }
 
     pub fn cache_dir() -> Result<PathBuf> {
-        let proj_dirs = ProjectDirs::from("com", "traductor-rust", "TraductorRust")
-            .ok_or_else(|| anyhow::anyhow!("No se pudo determinar directorio de cache"))?;
-        Ok(proj_dirs.cache_dir().to_path_buf())
+        let proj_dirs = Self::project_dirs()?;
+        let new_dir = proj_dirs.cache_dir().to_path_buf();
+        if let Some(legacy) = Self::legacy_project_dirs() {
+            Self::migrate_legacy_dir(&new_dir, legacy.cache_dir());
+        }
+        Ok(new_dir)
     }
 }
 
@@ -387,6 +428,11 @@ impl ModelManager {
     pub fn get_translation_model_path(&self, from: &str, to: &str) -> Option<PathBuf> {
         let filename = format!("translate-{}_{}-1_1.argosmodel", from, to);
         let path = self.translation_models_dir.join(&filename);
+        if path.exists() { Some(path) } else { None }
+    }
+
+    pub fn find_model_path(&self, filename: &str) -> Option<PathBuf> {
+        let path = self.translation_models_dir.join(filename);
         if path.exists() { Some(path) } else { None }
     }
 

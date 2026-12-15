@@ -1,0 +1,44 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.rustytranslate.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.rustytranslate.app'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '0.1.0'
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+        debug {
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packaging {
+        jniLibs {
+            // GameActivity carga la librería con dlopen tras extraerla
+            useLegacyPackaging true
+        }
+    }
+}
+
+dependencies {
+    // Actividad de juegos que carga librustytranslate.so (winit android-game-activity)
+    implementation 'androidx.games:games-activity:2.0.0'
+}
