@@ -32,7 +32,7 @@ Traductor nativo offline con OCR integrado, construido en Rust con egui, sherpa-
 
 ### Descargar binarios
 Ve a [Releases](https://github.com/Rocan2007yt/RustyTranslate/releases) para descargar el instalador para tu plataforma:
-- Windows: `.msi` (instalador)
+- Windows: `.exe` (portable, sin instalar)
 - macOS: `.dmg`
 - Linux: `.deb` / `.AppImage`
 - Android: `.apk` (arm64, instalable por sideload)
@@ -187,7 +187,7 @@ cargo bundle --release
 - [x] Cache persistente de traducciones
 - [x] Historial con exportación
 - [x] Atajos globales
-- [x] Marca e icono RustyTranslate en Windows, macOS, Linux y Android (`.msi`/`.dmg`/`.deb`/`.apk`)
+- [x] Marca e icono RustyTranslate en Windows, macOS, Linux y Android (`.exe`/`.dmg`/`.deb`/`.apk`)
 - [ ] TTS (Text-to-Speech) integrado
 - [ ] Reconocimiento de voz (STT)
 - [ ] Plugin para navegadores

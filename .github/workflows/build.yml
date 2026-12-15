@@ -20,7 +20,7 @@ env:
 
 jobs:
   build-windows:
-    name: Build Windows (.msi)
+    name: Build Windows (.exe)
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -32,17 +32,15 @@ jobs:
           toolchain: stable
           target: x86_64-pc-windows-msvc
 
-      # Pin 0.7.0: >=0.11 trae un bug en la tabla Icon del MSI ("Name" is not a valid value for column "Data")
-      - name: Install cargo-bundle
-        run: cargo install cargo-bundle --version 0.7.0
-
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           key: windows-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Bundle release (.msi)
-        run: cargo bundle --release --no-default-features --features ci --format msi
+      # Windows: .exe portable directo (sin instalador MSI). El icono va
+      # embebido en el propio .exe via winresource en build.rs.
+      - name: Build release (.exe)
+        run: cargo build --release --no-default-features --features ci
         env:
           CARGO_TERM_COLOR: always
 
@@ -50,9 +48,8 @@ jobs:
         shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
-          $msi = Get-ChildItem target/release/bundle/msi/*.msi | Select-Object -First 1
-          $archive = "rustytranslate-v$version-windows-x64.msi"
-          Copy-Item $msi.FullName $archive
+          $archive = "rustytranslate-v$version-windows-x64.exe"
+          Copy-Item "target/release/rustytranslate.exe" $archive
           echo "ARCHIVE=$archive" >> $env:GITHUB_ENV
 
       - name: Upload artifact
@@ -272,7 +269,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           shopt -s nullglob
-          FILES=(artifacts/rustytranslate-*.msi artifacts/rustytranslate-*.deb artifacts/rustytranslate-*.dmg artifacts/rustytranslate-*.apk)
+          FILES=(artifacts/rustytranslate-*.exe artifacts/rustytranslate-*.deb artifacts/rustytranslate-*.dmg artifacts/rustytranslate-*.apk)
           if [ "${#FILES[@]}" -eq 0 ]; then
             echo "::error::Sin artefactos que subir a la release $TAG"
             exit 1
