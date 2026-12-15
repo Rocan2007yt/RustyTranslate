@@ -31,7 +31,7 @@ Traductor nativo offline con OCR integrado, construido en Rust con egui, sherpa-
 ## Instalación
 
 ### Descargar binarios
-Ve a [Releases](https://github.com/Rocan2007yt/traductor-rust/releases) para descargar el instalador para tu plataforma:
+Ve a [Releases](https://github.com/Rocan2007yt/RustyTranslate/releases) para descargar el instalador para tu plataforma:
 - Windows: `.msi` (instalador)
 - macOS: `.dmg`
 - Linux: `.deb` / `.AppImage`
@@ -41,7 +41,7 @@ Ve a [Releases](https://github.com/Rocan2007yt/traductor-rust/releases) para des
 
 ```bash
 # Requisitos: Rust 1.75+, Python 3.8+ (para argos-translate)
-git clone https://github.com/Rocan2007yt/traductor-rust
+git clone https://github.com/Rocan2007yt/RustyTranslate
 cd traductor-rust
 cargo build --release
 ```

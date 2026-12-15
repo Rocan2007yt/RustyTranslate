@@ -317,7 +317,7 @@ impl eframe::App for TraductorApp {
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                     ui.separator();
                     ui.small(format!("v{}", env!("CARGO_PKG_VERSION")));
-                    ui.hyperlink_to("GitHub", "https://github.com/Rocan2007yt/traductor-rust");
+                    ui.hyperlink_to("GitHub", "https://github.com/Rocan2007yt/RustyTranslate");
                 });
             });
 
