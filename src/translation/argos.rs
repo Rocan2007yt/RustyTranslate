@@ -1,21 +1,19 @@
 //! Backend de traducción usando argos-translate (Python)
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{anyhow, Context, Result};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
-use tracing::{debug, error, info, warn};
+use tracing::info;
 
 use crate::lang::Language;
 use crate::settings::ModelManager;
-use crate::translation::{TranslationBackend, TranslationSettings};
+use crate::translation::TranslationSettings;
 
 /// Backend argos-translate
 pub struct ArgosBackend {
     model_manager: Arc<ModelManager>,
-    settings: RwLock<TranslationSettings>,
+    _settings: RwLock<TranslationSettings>,
     python_initialized: RwLock<bool>,
     translator_cache: RwLock<Option<PyObject>>,
     current_pair: RwLock<Option<(Language, Language)>>,
@@ -25,7 +23,7 @@ impl ArgosBackend {
     pub fn new(model_manager: Arc<ModelManager>, settings: TranslationSettings) -> Self {
         Self {
             model_manager,
-            settings: RwLock::new(settings),
+            _settings: RwLock::new(settings),
             python_initialized: RwLock::new(false),
             translator_cache: RwLock::new(None),
             current_pair: RwLock::new(None),
@@ -48,7 +46,7 @@ impl ArgosBackend {
     }
 
     fn get_translator(&self, py: Python, from: Language, to: Language) -> Result<PyObject> {
-        let cache_key = format!("{}:{}", from.code(), to.code());
+        let _cache_key = format!("{}:{}", from.code(), to.code());
 
         {
             let cache = self.translator_cache.read();
@@ -60,7 +58,8 @@ impl ArgosBackend {
             }
         }
 
-        let model_path = self.model_manager
+        let model_path = self
+            .model_manager
             .get_translation_model_path(from.code(), to.code())
             .ok_or_else(|| anyhow!("Modelo no encontrado para {} -> {}", from.code(), to.code()))?;
 
@@ -94,9 +93,15 @@ impl crate::translation::TranslationBackend for ArgosBackend {
     }
 
     fn supported_pairs(&self) -> Vec<(Language, Language)> {
-        self.model_manager.translation_models()
+        self.model_manager
+            .translation_models()
             .iter()
-            .map(|m| (Language::from_code(&m.from_lang), Language::from_code(&m.to_lang)))
+            .map(|m| {
+                (
+                    Language::from_code(&m.from_lang),
+                    Language::from_code(&m.to_lang),
+                )
+            })
             .collect()
     }
 
@@ -153,14 +158,19 @@ impl crate::translation::TranslationBackend for ArgosCliBackend {
     }
 
     fn is_ready(&self) -> bool {
-        self.model_manager.is_translation_ready()
-            && which::which("argos-translate").is_ok()
+        self.model_manager.is_translation_ready() && which::which("argos-translate").is_ok()
     }
 
     fn supported_pairs(&self) -> Vec<(Language, Language)> {
-        self.model_manager.translation_models()
+        self.model_manager
+            .translation_models()
             .iter()
-            .map(|m| (Language::from_code(&m.from_lang), Language::from_code(&m.to_lang)))
+            .map(|m| {
+                (
+                    Language::from_code(&m.from_lang),
+                    Language::from_code(&m.to_lang),
+                )
+            })
             .collect()
     }
 
@@ -192,6 +202,7 @@ impl crate::translation::TranslationBackend for ArgosCliBackend {
 mod tests {
     use super::*;
     use crate::settings::ModelManager;
+    use crate::translation::TranslationBackend;
 
     #[test]
     fn test_argos_backend_creation() {

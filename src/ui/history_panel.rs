@@ -1,8 +1,8 @@
 //! Panel de historial de traducciones
 
+use crate::app::AppState;
 use egui::{RichText, Ui};
 use egui_extras::{Column, TableBuilder};
-use crate::app::{AppState, TranslationRecord, SourceType};
 
 pub struct HistoryPanel {
     filter_text: String,
@@ -38,15 +38,26 @@ impl HistoryPanel {
 
         // Tabla
         let history = state.history.read();
-        let records: Vec<_> = history.iter()
-            .filter(|r| r.source_text.to_lowercase().contains(&self.filter_text.to_lowercase())
-                || r.translated_text.to_lowercase().contains(&self.filter_text.to_lowercase()))
+        let records: Vec<_> = history
+            .iter()
+            .filter(|r| {
+                r.source_text
+                    .to_lowercase()
+                    .contains(&self.filter_text.to_lowercase())
+                    || r.translated_text
+                        .to_lowercase()
+                        .contains(&self.filter_text.to_lowercase())
+            })
             .cloned()
             .collect();
 
         if records.is_empty() {
             ui.centered_and_justified(|ui| {
-                ui.label(RichText::new("Historial vacío").size(16.0).color(ui.style().visuals.weak_text_color()));
+                ui.label(
+                    RichText::new("Historial vacío")
+                        .size(16.0)
+                        .color(ui.style().visuals.weak_text_color()),
+                );
             });
             return;
         }
@@ -59,16 +70,28 @@ impl HistoryPanel {
                 .column(Column::auto().at_least(100.0))
                 .column(Column::remainder().at_least(200.0))
                 .header(24.0, |mut header| {
-                    header.col(|ui| { ui.strong("#"); });
-                    header.col(|ui| { ui.strong("Hora"); });
-                    header.col(|ui| { ui.strong("Idiomas"); });
-                    header.col(|ui| { ui.strong("Texto"); });
+                    header.col(|ui| {
+                        ui.strong("#");
+                    });
+                    header.col(|ui| {
+                        ui.strong("Hora");
+                    });
+                    header.col(|ui| {
+                        ui.strong("Idiomas");
+                    });
+                    header.col(|ui| {
+                        ui.strong("Texto");
+                    });
                 })
                 .body(|mut body| {
                     for (idx, record) in records.iter().enumerate() {
                         body.row(28.0, |mut row| {
-                            row.col(|ui| { ui.small(idx.to_string()); });
-                            row.col(|ui| { ui.small(record.timestamp.format("%H:%M:%S").to_string()); });
+                            row.col(|ui| {
+                                ui.small(idx.to_string());
+                            });
+                            row.col(|ui| {
+                                ui.small(record.timestamp.format("%H:%M:%S").to_string());
+                            });
                             row.col(|ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(record.source_lang.flag());

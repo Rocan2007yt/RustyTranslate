@@ -1,12 +1,11 @@
 //! Backend OCR usando sherpa-onnx PP-OCRv4
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use image::{ImageBuffer, Rgba};
-use tracing::{debug, error, info, warn};
+use tracing::{error, info, warn};
 
 use crate::ocr::{OcrConfig, OcrEngine, OcrResult, TextBox};
 
@@ -19,7 +18,7 @@ pub struct SherpaOcr {
 
 impl SherpaOcr {
     pub fn new(models_dir: PathBuf, config: OcrConfig) -> Self {
-        let mut ocr = Self {
+        let ocr = Self {
             config,
             models_dir,
             ready: false,
@@ -38,28 +37,41 @@ impl SherpaOcr {
         ocr
     }
 
-    fn initialize_static(models_dir: &PathBuf, config: &OcrConfig) -> Result<()> {
+    fn initialize_static(models_dir: &Path, _config: &OcrConfig) -> Result<()> {
         let det_path = models_dir.join("ppocr_v4_det.onnx");
         let rec_path = models_dir.join("ppocr_v4_rec.onnx");
         let keys_path = models_dir.join("ppocr_keys_v1.txt");
 
         if !det_path.exists() {
-            return Err(anyhow!("Modelo de detección no encontrado: {}", det_path.display()));
+            return Err(anyhow!(
+                "Modelo de detección no encontrado: {}",
+                det_path.display()
+            ));
         }
         if !rec_path.exists() {
-            return Err(anyhow!("Modelo de reconocimiento no encontrado: {}", rec_path.display()));
+            return Err(anyhow!(
+                "Modelo de reconocimiento no encontrado: {}",
+                rec_path.display()
+            ));
         }
         if !keys_path.exists() {
-            return Err(anyhow!("Archivo de claves no encontrado: {}", keys_path.display()));
+            return Err(anyhow!(
+                "Archivo de claves no encontrado: {}",
+                keys_path.display()
+            ));
         }
 
-        info!("Modelos OCR encontrados: det={}, rec={}, keys={}",
-            det_path.display(), rec_path.display(), keys_path.display());
+        info!(
+            "Modelos OCR encontrados: det={}, rec={}, keys={}",
+            det_path.display(),
+            rec_path.display(),
+            keys_path.display()
+        );
         info!("sherpa-onnx OCR modelos verificados (implementación real pendiente)");
         Ok(())
     }
 
-    fn ensure_initialized(&mut self) -> Result<()> {
+    fn _ensure_initialized(&mut self) -> Result<()> {
         if self.ready {
             return Ok(());
         }
@@ -79,7 +91,7 @@ impl OcrEngine for SherpaOcr {
         self.ready
     }
 
-    fn recognize(&self, image: &ImageBuffer<Rgba<u8>, Vec<u8>>) -> Result<OcrResult> {
+    fn recognize(&self, _image: &ImageBuffer<Rgba<u8>, Vec<u8>>) -> Result<OcrResult> {
         let start = Instant::now();
 
         warn!("OCR real no implementado aún - usando mock");
@@ -89,26 +101,29 @@ impl OcrEngine for SherpaOcr {
         Ok(OcrResult {
             text: "Texto detectado (mock)".to_string(),
             confidence: 0.95,
-            boxes: vec![
-                TextBox {
-                    text: "Texto detectado (mock)".to_string(),
-                    confidence: 0.95,
-                    x: 10,
-                    y: 10,
-                    width: 200,
-                    height: 30,
-                    angle: 0.0,
-                }
-            ],
+            boxes: vec![TextBox {
+                text: "Texto detectado (mock)".to_string(),
+                confidence: 0.95,
+                x: 10,
+                y: 10,
+                width: 200,
+                height: 30,
+                angle: 0.0,
+            }],
             processing_time_ms: processing_time,
         })
     }
 
-    fn recognize_with_regions(&self, image: &ImageBuffer<Rgba<u8>, Vec<u8>>, regions: &[(i32, i32, i32, i32)]) -> Result<Vec<OcrResult>> {
+    fn recognize_with_regions(
+        &self,
+        image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
+        regions: &[(i32, i32, i32, i32)],
+    ) -> Result<Vec<OcrResult>> {
         let mut results = Vec::new();
 
         for (x, y, w, h) in regions {
-            let region = image::imageops::crop_imm(image, *x as u32, *y as u32, *w as u32, *h as u32);
+            let region =
+                image::imageops::crop_imm(image, *x as u32, *y as u32, *w as u32, *h as u32);
             let region_img = region.to_image();
 
             match self.recognize(&region_img) {

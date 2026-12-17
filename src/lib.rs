@@ -98,8 +98,15 @@ fn init_logging() {
         .with_ansi(cfg!(not(target_os = "windows")))
         .init();
 
-    tracing::info!("=== Iniciando RustyTranslate v{} ===", env!("CARGO_PKG_VERSION"));
-    tracing::info!("OS: {}, Arch: {}", std::env::consts::OS, std::env::consts::ARCH);
+    tracing::info!(
+        "=== Iniciando RustyTranslate v{} ===",
+        env!("CARGO_PKG_VERSION")
+    );
+    tracing::info!(
+        "OS: {}, Arch: {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
 }
 
 fn load_icon() -> Option<std::sync::Arc<egui::IconData>> {

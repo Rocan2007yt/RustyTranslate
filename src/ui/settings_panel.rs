@@ -1,10 +1,10 @@
 //! Panel de configuración
 
-use egui::Ui;
 use crate::app::AppState;
 use crate::lang::Language;
 use crate::settings::{AppSettings, OcrEngineType, Theme};
 use crate::translation::TranslationEngine;
+use egui::Ui;
 
 pub struct SettingsPanel {
     temp_settings: AppSettings,
@@ -18,7 +18,9 @@ impl SettingsPanel {
     }
 
     pub fn show(&mut self, ui: &mut Ui, state: &AppState, open: &mut bool) {
-        if !*open { return; }
+        if !*open {
+            return;
+        }
 
         let mut is_open = *open;
         egui::Window::new("⚙️ Configuración")
@@ -35,34 +37,68 @@ impl SettingsPanel {
                     egui::ComboBox::from_label("")
                         .selected_text(self.temp_settings.translation.engine.name())
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.temp_settings.translation.engine, TranslationEngine::Auto, "Automático");
+                            ui.selectable_value(
+                                &mut self.temp_settings.translation.engine,
+                                TranslationEngine::Auto,
+                                "Automático",
+                            );
                             #[cfg(feature = "argos-translate")]
-                            ui.selectable_value(&mut self.temp_settings.translation.engine, TranslationEngine::ArgosTranslate, "Argos Translate");
+                            ui.selectable_value(
+                                &mut self.temp_settings.translation.engine,
+                                TranslationEngine::ArgosTranslate,
+                                "Argos Translate",
+                            );
                             #[cfg(feature = "opus-onnx")]
-                            ui.selectable_value(&mut self.temp_settings.translation.engine, TranslationEngine::OpusOnnx, "OPUS-MT (ONNX)");
+                            ui.selectable_value(
+                                &mut self.temp_settings.translation.engine,
+                                TranslationEngine::OpusOnnx,
+                                "OPUS-MT (ONNX)",
+                            );
                         });
 
                     ui.add_space(8.0);
                     ui.label("Idioma fuente:");
                     egui::ComboBox::from_id_salt("settings_source")
-                        .selected_text(format!("{} {}", self.temp_settings.translation.source_lang.flag(), self.temp_settings.translation.source_lang.name()))
+                        .selected_text(format!(
+                            "{} {}",
+                            self.temp_settings.translation.source_lang.flag(),
+                            self.temp_settings.translation.source_lang.name()
+                        ))
                         .show_ui(ui, |ui| {
                             for lang in Language::common() {
-                                ui.selectable_value(&mut self.temp_settings.translation.source_lang, lang, format!("{} {}", lang.flag(), lang.name()));
+                                ui.selectable_value(
+                                    &mut self.temp_settings.translation.source_lang,
+                                    lang,
+                                    format!("{} {}", lang.flag(), lang.name()),
+                                );
                             }
                         });
 
                     ui.label("Idioma destino:");
                     egui::ComboBox::from_id_salt("settings_target")
-                        .selected_text(format!("{} {}", self.temp_settings.translation.target_lang.flag(), self.temp_settings.translation.target_lang.name()))
+                        .selected_text(format!(
+                            "{} {}",
+                            self.temp_settings.translation.target_lang.flag(),
+                            self.temp_settings.translation.target_lang.name()
+                        ))
                         .show_ui(ui, |ui| {
                             for lang in Language::common() {
-                                ui.selectable_value(&mut self.temp_settings.translation.target_lang, lang, format!("{} {}", lang.flag(), lang.name()));
+                                ui.selectable_value(
+                                    &mut self.temp_settings.translation.target_lang,
+                                    lang,
+                                    format!("{} {}", lang.flag(), lang.name()),
+                                );
                             }
                         });
 
-                    ui.checkbox(&mut self.temp_settings.translation.auto_detect, "Auto-detectar idioma");
-                    ui.checkbox(&mut self.temp_settings.translation.cache_enabled, "Cache de traducciones");
+                    ui.checkbox(
+                        &mut self.temp_settings.translation.auto_detect,
+                        "Auto-detectar idioma",
+                    );
+                    ui.checkbox(
+                        &mut self.temp_settings.translation.cache_enabled,
+                        "Cache de traducciones",
+                    );
 
                     ui.separator();
 
@@ -77,12 +113,32 @@ impl SettingsPanel {
                             OcrEngineType::Tesseract => "Tesseract",
                         })
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.temp_settings.ocr.engine, OcrEngineType::SherpaOnnx, "sherpa-onnx");
-                            ui.selectable_value(&mut self.temp_settings.ocr.engine, OcrEngineType::Tesseract, "Tesseract");
+                            ui.selectable_value(
+                                &mut self.temp_settings.ocr.engine,
+                                OcrEngineType::SherpaOnnx,
+                                "sherpa-onnx",
+                            );
+                            ui.selectable_value(
+                                &mut self.temp_settings.ocr.engine,
+                                OcrEngineType::Tesseract,
+                                "Tesseract",
+                            );
                         });
 
-                    ui.add(egui::Slider::new(&mut self.temp_settings.ocr.detection_threshold, 0.0..=1.0).text("Umbral detección"));
-                    ui.add(egui::Slider::new(&mut self.temp_settings.ocr.recognition_threshold, 0.0..=1.0).text("Umbral reconocimiento"));
+                    ui.add(
+                        egui::Slider::new(
+                            &mut self.temp_settings.ocr.detection_threshold,
+                            0.0..=1.0,
+                        )
+                        .text("Umbral detección"),
+                    );
+                    ui.add(
+                        egui::Slider::new(
+                            &mut self.temp_settings.ocr.recognition_threshold,
+                            0.0..=1.0,
+                        )
+                        .text("Umbral reconocimiento"),
+                    );
                     ui.checkbox(&mut self.temp_settings.ocr.use_gpu, "Usar GPU");
 
                     ui.separator();
@@ -99,14 +155,32 @@ impl SettingsPanel {
                             Theme::System => "💻 Sistema",
                         })
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.temp_settings.ui.theme, Theme::Light, "Claro");
-                            ui.selectable_value(&mut self.temp_settings.ui.theme, Theme::Dark, "Oscuro");
-                            ui.selectable_value(&mut self.temp_settings.ui.theme, Theme::System, "Sistema");
+                            ui.selectable_value(
+                                &mut self.temp_settings.ui.theme,
+                                Theme::Light,
+                                "Claro",
+                            );
+                            ui.selectable_value(
+                                &mut self.temp_settings.ui.theme,
+                                Theme::Dark,
+                                "Oscuro",
+                            );
+                            ui.selectable_value(
+                                &mut self.temp_settings.ui.theme,
+                                Theme::System,
+                                "Sistema",
+                            );
                         });
 
-                    ui.add(egui::Slider::new(&mut self.temp_settings.ui.font_size, 10.0..=24.0).text("Tamaño fuente"));
+                    ui.add(
+                        egui::Slider::new(&mut self.temp_settings.ui.font_size, 10.0..=24.0)
+                            .text("Tamaño fuente"),
+                    );
                     ui.checkbox(&mut self.temp_settings.ui.show_toolbar, "Mostrar toolbar");
-                    ui.checkbox(&mut self.temp_settings.ui.show_statusbar, "Mostrar statusbar");
+                    ui.checkbox(
+                        &mut self.temp_settings.ui.show_statusbar,
+                        "Mostrar statusbar",
+                    );
                     ui.checkbox(&mut self.temp_settings.ui.animations, "Animaciones");
 
                     ui.separator();

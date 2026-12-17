@@ -3,12 +3,11 @@
 #[cfg(feature = "argos-translate")]
 pub mod argos;
 pub mod cache;
+pub mod engine;
 #[cfg(feature = "opus-onnx")]
 pub mod opus_onnx;
-pub mod engine;
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Result;
 use parking_lot::RwLock;
@@ -55,26 +54,26 @@ pub trait TranslationBackend: Send + Sync {
 mod mock_backend {
     use super::*;
     use crate::lang::Language;
-    
+
     pub struct MockBackend;
-    
+
     impl TranslationBackend for MockBackend {
         fn name(&self) -> &'static str {
             "Mock (sin features de traducción)"
         }
-        
+
         fn is_ready(&self) -> bool {
             false
         }
-        
+
         fn supported_pairs(&self) -> Vec<(Language, Language)> {
             vec![]
         }
-        
+
         fn translate(&self, _text: &str, _from: Language, _to: Language) -> Result<String> {
             Err(anyhow::anyhow!("No hay backend de traducción disponible. Habilita features 'argos-translate' u 'opus-onnx'"))
         }
-        
+
         fn shutdown(&self) {}
     }
 }
@@ -85,7 +84,7 @@ pub struct Translator {
     fallback: Option<Box<dyn TranslationBackend>>,
     cache: Arc<TranslationCache>,
     settings: RwLock<TranslationSettings>,
-    model_manager: Arc<ModelManager>,
+    _model_manager: Arc<ModelManager>,
 }
 
 impl Translator {
@@ -95,15 +94,12 @@ impl Translator {
         cache: Arc<TranslationCache>,
     ) -> Self {
         let primary = Self::create_backend(settings.engine, model_manager.clone(), &settings);
-        let fallback = if settings.engine != TranslationEngine::Auto {
-            None
-        } else {
-            None
-        };
+        let fallback: Option<Box<dyn TranslationBackend>> = None; // No fallback for now to avoid complexity
 
-        info!("Traductor inicializado: primary={}, fallback={}",
+        info!(
+            "Traductor inicializado: primary={}, fallback={}",
             primary.name(),
-            fallback.as_ref().map(|f: &Box<dyn TranslationBackend>| f.name()).unwrap_or("none")
+            fallback.as_ref().map(|f| f.name()).unwrap_or("none")
         );
 
         Self {
@@ -111,7 +107,7 @@ impl Translator {
             fallback,
             cache,
             settings: RwLock::new(settings),
-            model_manager,
+            _model_manager: model_manager,
         }
     }
 
@@ -122,26 +118,45 @@ impl Translator {
     ) -> Box<dyn TranslationBackend> {
         match engine {
             #[cfg(feature = "argos-translate")]
-            TranslationEngine::ArgosTranslate => {
-                Box::new(argos::ArgosBackend::new(model_manager.clone(), settings.clone()))
-            }
+            TranslationEngine::ArgosTranslate => Box::new(argos::ArgosBackend::new(
+                model_manager.clone(),
+                settings.clone(),
+            )),
             #[cfg(feature = "opus-onnx")]
-            TranslationEngine::OpusOnnx => {
-                Box::new(opus_onnx::OpusOnnxBackend::new(model_manager.clone(), settings.clone()))
-            }
+            TranslationEngine::OpusOnnx => Box::new(opus_onnx::OpusOnnxBackend::new(
+                model_manager.clone(),
+                settings.clone(),
+            )),
             TranslationEngine::Auto => {
-                // Try argos-translate first, then opus-onnx
+                // Priority: argos-translate (if models ready) -> opus-onnx -> mock
                 #[cfg(feature = "argos-translate")]
                 if model_manager.is_translation_ready() {
-                    return Box::new(argos::ArgosBackend::new(model_manager.clone(), settings.clone()));
-                }
-                #[cfg(feature = "opus-onnx")]
-                {
-                    return Box::new(opus_onnx::OpusOnnxBackend::new(model_manager.clone(), settings.clone()));
-                }
-                #[cfg(not(any(feature = "argos-translate", feature = "opus-onnx")))]
-                {
-                    return Box::new(mock_backend::MockBackend);
+                    Box::new(argos::ArgosBackend::new(
+                        model_manager.clone(),
+                        settings.clone(),
+                    ))
+                } else {
+                    #[cfg(feature = "opus-onnx")]
+                    {
+                        Box::new(opus_onnx::OpusOnnxBackend::new(
+                            model_manager.clone(),
+                            settings.clone(),
+                        ))
+                    }
+                    #[cfg(not(feature = "opus-onnx"))]
+                    {
+                        #[cfg(feature = "argos-translate")]
+                        {
+                            Box::new(argos::ArgosBackend::new(
+                                model_manager.clone(),
+                                settings.clone(),
+                            ))
+                        }
+                        #[cfg(not(feature = "argos-translate"))]
+                        {
+                            Box::new(mock_backend::MockBackend)
+                        }
+                    }
                 }
             }
         }
@@ -187,9 +202,11 @@ impl Translator {
                             }
                             Ok(translated)
                         }
-                        Err(e2) => {
-                            Err(anyhow::anyhow!("Ambos backends fallaron: primary={}, fallback={}", e, e2))
-                        }
+                        Err(e2) => Err(anyhow::anyhow!(
+                            "Ambos backends fallaron: primary={}, fallback={}",
+                            e,
+                            e2
+                        )),
                     }
                 } else {
                     Err(e)
@@ -198,7 +215,12 @@ impl Translator {
         }
     }
 
-    pub fn translate_batch(&self, texts: &[&str], from: Language, to: Language) -> Vec<Result<String>> {
+    pub fn translate_batch(
+        &self,
+        texts: &[&str],
+        from: Language,
+        to: Language,
+    ) -> Vec<Result<String>> {
         texts.iter().map(|t| self.translate(t, from, to)).collect()
     }
 
@@ -219,7 +241,12 @@ impl Translator {
     }
 
     pub fn is_ready(&self) -> bool {
-        self.primary.is_ready() || self.fallback.as_ref().map(|f| f.is_ready()).unwrap_or(false)
+        self.primary.is_ready()
+            || self
+                .fallback
+                .as_ref()
+                .map(|f| f.is_ready())
+                .unwrap_or(false)
     }
 
     pub fn shutdown(&self) {

@@ -1,8 +1,8 @@
 //! Panel principal de traducción de texto
 
-use egui::{RichText, Ui};
-use crate::app::{AppState, TranslationRecord, SourceType};
+use crate::app::{AppState, SourceType, TranslationRecord};
 use crate::lang::Language;
+use egui::{RichText, Ui};
 
 pub struct TranslatorPanel {
     source_text: String,
@@ -35,7 +35,11 @@ impl TranslatorPanel {
                 .selected_text(format!("{} {}", source_lang.flag(), source_lang.name()))
                 .show_ui(ui, |ui| {
                     for lang in Language::common() {
-                        ui.selectable_value(&mut source_lang, lang, format!("{} {}", lang.flag(), lang.name()));
+                        ui.selectable_value(
+                            &mut source_lang,
+                            lang,
+                            format!("{} {}", lang.flag(), lang.name()),
+                        );
                     }
                 });
 
@@ -48,14 +52,20 @@ impl TranslatorPanel {
                 .selected_text(format!("{} {}", target_lang.flag(), target_lang.name()))
                 .show_ui(ui, |ui| {
                     for lang in Language::common() {
-                        ui.selectable_value(&mut target_lang, lang, format!("{} {}", lang.flag(), lang.name()));
+                        ui.selectable_value(
+                            &mut target_lang,
+                            lang,
+                            format!("{} {}", lang.flag(), lang.name()),
+                        );
                     }
                 });
         });
 
         // Actualizar settings si cambiaron
         let mut settings = state.settings.write();
-        if source_lang != settings.translation.source_lang || target_lang != settings.translation.target_lang {
+        if source_lang != settings.translation.source_lang
+            || target_lang != settings.translation.target_lang
+        {
             settings.translation.source_lang = source_lang;
             settings.translation.target_lang = target_lang;
             settings.save().ok();
@@ -69,7 +79,11 @@ impl TranslatorPanel {
         ui.columns(2, |cols| {
             // Texto original
             cols[0].vertical(|ui| {
-                ui.label(RichText::new(format!("{} Texto original", source_lang.flag())).size(14.0).strong());
+                ui.label(
+                    RichText::new(format!("{} Texto original", source_lang.flag()))
+                        .size(14.0)
+                        .strong(),
+                );
                 ui.add_space(4.0);
 
                 let response = egui::TextEdit::multiline(&mut self.source_text)
@@ -90,7 +104,12 @@ impl TranslatorPanel {
                         if let Ok(mut clipboard) = arboard::Clipboard::new() {
                             if let Ok(text) = clipboard.get_text() {
                                 self.source_text = text;
-                                self.trigger_translation(state, &self.source_text, source_lang, target_lang);
+                                self.trigger_translation(
+                                    state,
+                                    &self.source_text,
+                                    source_lang,
+                                    target_lang,
+                                );
                             }
                         }
                     }
@@ -104,7 +123,11 @@ impl TranslatorPanel {
             // Traducción
             cols[1].vertical(|ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{} Traducción", target_lang.flag())).size(14.0).strong());
+                    ui.label(
+                        RichText::new(format!("{} Traducción", target_lang.flag()))
+                            .size(14.0)
+                            .strong(),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("📋").on_hover_text("Copiar traducción").clicked() {
                             self.copy_translation(&self.translated_text, state);
@@ -127,7 +150,14 @@ impl TranslatorPanel {
                         self.copy_translation(&self.translated_text, state);
                     }
                     if ui.button("💾 Guardar en historial").clicked() {
-                        self.save_to_history(state, &self.source_text, &self.translated_text, source_lang, target_lang, SourceType::Text);
+                        self.save_to_history(
+                            state,
+                            &self.source_text,
+                            &self.translated_text,
+                            source_lang,
+                            target_lang,
+                            SourceType::Text,
+                        );
                     }
                 });
             });
@@ -169,8 +199,10 @@ impl TranslatorPanel {
         });
     }
 
-    fn copy_translation(&self, text: &str, state: &AppState) {
-        if text.is_empty() { return; }
+    fn copy_translation(&self, text: &str, _state: &AppState) {
+        if text.is_empty() {
+            return;
+        }
         #[cfg(not(target_os = "android"))]
         if let Ok(mut clipboard) = arboard::Clipboard::new() {
             clipboard.set_text(text.to_string()).ok();
@@ -179,7 +211,15 @@ impl TranslatorPanel {
         let _ = state;
     }
 
-    fn save_to_history(&self, state: &AppState, source: &str, translated: &str, from: Language, to: Language, source_type: SourceType) {
+    fn save_to_history(
+        &self,
+        state: &AppState,
+        source: &str,
+        translated: &str,
+        from: Language,
+        to: Language,
+        source_type: SourceType,
+    ) {
         let record = TranslationRecord {
             id: uuid::Uuid::new_v4(),
             timestamp: chrono::Local::now(),

@@ -1,9 +1,9 @@
 //! Utilidades varias
 
 pub mod image;
+pub mod logging;
 #[cfg(feature = "global-hotkeys")]
 pub mod shortcuts;
-pub mod logging;
 
 use std::path::PathBuf;
 

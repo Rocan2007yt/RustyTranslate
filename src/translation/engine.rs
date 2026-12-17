@@ -6,7 +6,7 @@ use anyhow::Result;
 
 use crate::lang::Language;
 use crate::settings::ModelManager;
-use crate::translation::{TranslationBackend, TranslationCache, TranslationEngine, TranslationSettings, Translator};
+use crate::translation::{TranslationCache, TranslationSettings, Translator};
 
 /// Factory para crear traductores
 pub struct TranslatorFactory;
@@ -49,7 +49,12 @@ impl SimpleTranslator {
         self.translator.translate(text, Language::Auto, to)
     }
 
-    pub fn translate_batch(&self, texts: &[&str], from: Language, to: Language) -> Vec<Result<String>> {
+    pub fn translate_batch(
+        &self,
+        texts: &[&str],
+        from: Language,
+        to: Language,
+    ) -> Vec<Result<String>> {
         self.translator.translate_batch(texts, from, to)
     }
 
@@ -69,7 +74,6 @@ impl SimpleTranslator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lang::Language;
 
     #[test]
     fn test_simple_translator() {

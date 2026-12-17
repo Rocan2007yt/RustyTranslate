@@ -20,11 +20,11 @@ env:
 
 jobs:
   build-windows:
-    name: Build Windows (.exe)
+    name: Build Windows (.exe + .msi)
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -32,44 +32,78 @@ jobs:
           toolchain: stable
           target: x86_64-pc-windows-msvc
 
+      - name: Install WiX Toolset
+        run: choco install wixtoolset --version 3.11.2
+
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           key: windows-${{ hashFiles('**/Cargo.lock') }}
 
-      # Windows: .exe portable directo (sin instalador MSI). El icono va
-      # embebido en el propio .exe via winresource en build.rs.
-      - name: Build release (.exe)
+      - name: Build portable release (.exe)
         run: cargo build --release --no-default-features --features ci
         env:
           CARGO_TERM_COLOR: always
 
-      - name: Rename artifact
+      - name: Build MSI installer
+        run: cargo bundle --release --no-default-features --features ci --format msi
+        env:
+          CARGO_TERM_COLOR: always
+
+      - name: Rename portable artifact
         shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
           $archive = "rustytranslate-v$version-windows-x64.exe"
           Copy-Item "target/release/rustytranslate.exe" $archive
-          echo "ARCHIVE=$archive" >> $env:GITHUB_ENV
+          echo "EXE_ARCHIVE=$archive" >> $env:GITHUB_ENV
 
-      - name: Upload artifact
+      - name: Rename MSI artifact
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          $msi = Get-ChildItem "target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
+          $archive = "rustytranslate-v$version-windows-x64.msi"
+          Copy-Item $msi.FullName $archive
+          echo "MSI_ARCHIVE=$archive" >> $env:GITHUB_ENV
+
+      - name: Upload portable artifact
         uses: actions/upload-artifact@v6
         with:
-          name: windows-x64
-          path: ${{ env.ARCHIVE }}
+          name: windows-x64-portable
+          path: ${{ env.EXE_ARCHIVE }}
+          retention-days: 30
+
+      - name: Upload MSI artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-x64-msi
+          path: ${{ env.MSI_ARCHIVE }}
           retention-days: 30
 
   build-linux:
-    name: Build Linux (.deb)
+    name: Build Linux (.deb + .AppImage)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libudev-dev pkg-config libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf fuse libfuse2
+
+      - name: Install appimagetool
+        run: |
+          wget -q https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool-x86_64.AppImage
+          sudo mv appimagetool-x86_64.AppImage /usr/local/bin/appimagetool
+
+      - name: Install linuxdeploy
+        run: |
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          chmod +x linuxdeploy-x86_64.AppImage
+          sudo mv linuxdeploy-x86_64.AppImage /usr/local/bin/linuxdeploy
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -91,39 +125,63 @@ jobs:
         env:
           CARGO_TERM_COLOR: always
 
-      - name: Rename artifact
+      - name: Bundle release (.AppImage)
+        run: cargo bundle --release --no-default-features --features ci --format appimage
+        env:
+          CARGO_TERM_COLOR: always
+
+      - name: Rename .deb artifact
         run: |
           VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           DEB=$(ls target/release/bundle/deb/*.deb | head -n1)
           ARCHIVE="rustytranslate-v${VERSION}-linux-x64.deb"
           cp "$DEB" "$ARCHIVE"
-          echo "ARCHIVE=$ARCHIVE" >> $GITHUB_ENV
+          echo "DEB_ARCHIVE=$ARCHIVE" >> $GITHUB_ENV
 
-      - name: Upload artifact
+      - name: Rename .AppImage artifact
+        run: |
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          APPIMAGE=$(find target/release/bundle -name '*.AppImage' | head -n1)
+          ARCHIVE="rustytranslate-v${VERSION}-linux-x64.AppImage"
+          cp "$APPIMAGE" "$ARCHIVE"
+          echo "APPIMAGE_ARCHIVE=$ARCHIVE" >> $GITHUB_ENV
+
+      - name: Upload .deb artifact
         uses: actions/upload-artifact@v6
         with:
-          name: linux-x64
-          path: ${{ env.ARCHIVE }}
+          name: linux-x64-deb
+          path: ${{ env.DEB_ARCHIVE }}
+          retention-days: 30
+
+      - name: Upload .AppImage artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: linux-x64-appimage
+          path: ${{ env.APPIMAGE_ARCHIVE }}
           retention-days: 30
 
   build-macos:
-    name: Build macOS (.dmg)
-    # macos-latest es arm64 y tiene escasez de runners (run v0.1.1: job nunca
-    # adquirido y cancelado a los 15 min). Es best-effort: no debe bloquear
-    # la release del resto de plataformas (ver job `release`).
+    name: Build macOS (${{ matrix.target }})
     continue-on-error: true
-    runs-on: macos-latest
+    strategy:
+      matrix:
+        include:
+          - runner: macos-13
+            target: x86_64-apple-darwin
+            arch: x64
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          # Runner arm64 nativo (antes x86_64 sin --target: el binario ya salía
-          # arm64 pero se etiquetaba x64). Objetivo honesto: Apple Silicon.
-          target: aarch64-apple-darwin
+          target: ${{ matrix.target }}
 
       # Pin 0.7.0: >=0.11 trae un bug en la tabla Icon del MSI ("Name" is not a valid value for column "Data")
       - name: Install cargo-bundle
@@ -132,7 +190,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          key: macos-${{ hashFiles('**/Cargo.lock') }}
+          key: macos-${{ matrix.arch }}-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Bundle release (.dmg)
         run: cargo bundle --release --no-default-features --features ci --format osx
@@ -143,23 +201,23 @@ jobs:
         run: |
           VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           DMG=$(find target/release/bundle -name '*.dmg' | head -n1)
-          ARCHIVE="rustytranslate-v${VERSION}-macos-arm64.dmg"
+          ARCHIVE="rustytranslate-v${VERSION}-macos-${{ matrix.arch }}.dmg"
           cp "$DMG" "$ARCHIVE"
           echo "ARCHIVE=$ARCHIVE" >> $GITHUB_ENV
 
       - name: Upload artifact
         uses: actions/upload-artifact@v6
         with:
-          name: macos-arm64
+          name: macos-${{ matrix.arch }}
           path: ${{ env.ARCHIVE }}
           retention-days: 30
 
   build-android:
-    name: Build Android (.apk)
+    name: Build Android (.apk release)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Install JDK 17
         uses: actions/setup-java@v5
@@ -199,21 +257,21 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
 
-      - name: Build APK (debug-signed, instalable)
+      - name: Build RELEASE APK (unsigned, for sideload only)
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleRelease --no-daemon
 
       - name: Rename artifact
         run: |
           VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          ARCHIVE="rustytranslate-v${VERSION}-android-arm64.apk"
-          cp android/app/build/outputs/apk/debug/app-debug.apk "$ARCHIVE"
+          ARCHIVE="rustytranslate-v${VERSION}-android-arm64-release-unsigned.apk"
+          cp android/app/build/outputs/apk/release/app-release-unsigned.apk "$ARCHIVE"
           echo "ARCHIVE=$ARCHIVE" >> $GITHUB_ENV
 
       - name: Upload artifact
         uses: actions/upload-artifact@v6
         with:
-          name: android-arm64
+          name: android-arm64-release
           path: ${{ env.ARCHIVE }}
           retention-days: 30
 
@@ -238,7 +296,9 @@ jobs:
       - name: List artifacts
         run: |
           ls -la artifacts/
-          echo "macOS build result: ${{ needs.build-macos.result }} (best-effort, no bloquea la release)" >> "$GITHUB_STEP_SUMMARY"
+          echo "macOS build results:" >> "$GITHUB_STEP_SUMMARY"
+          echo "  x64: ${{ needs.build-macos.outputs.result || 'skipped' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "  arm64: ${{ needs.build-macos.outputs.result || 'skipped' }}" >> "$GITHUB_STEP_SUMMARY"
 
       # En workflow_dispatch el tag correcto es el input `version`
       # (antes se usaba github.ref_name = nombre de la rama, p. ej. "main").
@@ -269,7 +329,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           shopt -s nullglob
-          FILES=(artifacts/rustytranslate-*.exe artifacts/rustytranslate-*.deb artifacts/rustytranslate-*.dmg artifacts/rustytranslate-*.apk)
+          FILES=(
+            artifacts/rustytranslate-*.exe
+            artifacts/rustytranslate-*.msi
+            artifacts/rustytranslate-*.deb
+            artifacts/rustytranslate-*.AppImage
+            artifacts/rustytranslate-*.dmg
+            artifacts/rustytranslate-*.apk
+          )
           if [ "${#FILES[@]}" -eq 0 ]; then
             echo "::error::Sin artefactos que subir a la release $TAG"
             exit 1

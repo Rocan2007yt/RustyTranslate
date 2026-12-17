@@ -1,10 +1,10 @@
 //! Módulos de interfaz de usuario
 
 pub mod components;
-pub mod translator_panel;
+pub mod history_panel;
 pub mod ocr_panel;
 pub mod settings_panel;
-pub mod history_panel;
+pub mod translator_panel;
 
 use crate::lang::Language;
 

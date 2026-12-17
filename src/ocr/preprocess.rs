@@ -1,7 +1,6 @@
 //! Preprocesamiento de imágenes para OCR
 
-use image::{DynamicImage, ImageBuffer, Rgba, Rgb, GrayImage};
-use imageproc::contrast::adaptive_threshold;
+use image::{GrayImage, ImageBuffer, Rgba};
 use imageproc::filter::gaussian_blur_f32;
 use tracing::debug;
 
@@ -40,8 +39,16 @@ pub fn preprocess_for_ocr(
         let scale = (options.max_dimension as f32 / width.max(height) as f32).min(1.0);
         let new_width = (width as f32 * scale) as u32;
         let new_height = (height as f32 * scale) as u32;
-        debug!("Redimensionando: {}x{} -> {}x{}", width, height, new_width, new_height);
-        img = image::imageops::resize(&img, new_width, new_height, image::imageops::FilterType::Lanczos3);
+        debug!(
+            "Redimensionando: {}x{} -> {}x{}",
+            width, height, new_width, new_height
+        );
+        img = image::imageops::resize(
+            &img,
+            new_width,
+            new_height,
+            image::imageops::FilterType::Lanczos3,
+        );
     }
 
     // 2. Reducción de ruido (gaussian blur ligero)
@@ -94,9 +101,13 @@ fn enhance_contrast(img: &ImageBuffer<Rgba<u8>, Vec<u8>>) -> ImageBuffer<Rgba<u8
 fn binarize_adaptive(img: &ImageBuffer<Rgba<u8>, Vec<u8>>) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
     let gray = to_grayscale(img);
     let threshold = 128u8;
-    
+
     ImageBuffer::from_fn(gray.width(), gray.height(), |x, y| {
-        let v = if gray.get_pixel(x, y)[0] > threshold { 255u8 } else { 0u8 };
+        let v = if gray.get_pixel(x, y)[0] > threshold {
+            255u8
+        } else {
+            0u8
+        };
         Rgba([v, v, v, 255])
     })
 }
@@ -132,7 +143,10 @@ fn detect_skew_angle(img: &ImageBuffer<Rgba<u8>, Vec<u8>>) -> Option<f32> {
 }
 
 /// Rotar imagen
-fn rotate_image(img: &ImageBuffer<Rgba<u8>, Vec<u8>>, angle_degrees: f32) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
+fn rotate_image(
+    img: &ImageBuffer<Rgba<u8>, Vec<u8>>,
+    angle_degrees: f32,
+) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
     let angle_rad = angle_degrees.to_radians();
     let (width, height) = img.dimensions();
 
@@ -156,7 +170,11 @@ fn rotate_image(img: &ImageBuffer<Rgba<u8>, Vec<u8>>, angle_degrees: f32) -> Ima
             let src_x = dx * angle_rad.cos() - dy * angle_rad.sin() + cx;
             let src_y = dx * angle_rad.sin() + dy * angle_rad.cos() + cy;
 
-            if src_x >= 0.0 && src_x < width as f32 - 1.0 && src_y >= 0.0 && src_y < height as f32 - 1.0 {
+            if src_x >= 0.0
+                && src_x < width as f32 - 1.0
+                && src_y >= 0.0
+                && src_y < height as f32 - 1.0
+            {
                 // Interpolación bilineal
                 let x0 = src_x.floor() as u32;
                 let y0 = src_y.floor() as u32;
@@ -207,7 +225,7 @@ fn rgb_to_lab(r: u8, g: u8, b: u8) -> (u8, i8, i8) {
     let fy = lab_f(y / 1.0);
     let fz = lab_f(z / 1.08883);
 
-    let l = (116.0 * fy - 16.0).max(0.0).min(100.0);
+    let l = (116.0 * fy - 16.0).clamp(0.0, 100.0);
     let a = 500.0 * (fx - fy);
     let b = 200.0 * (fy - fz);
 
@@ -241,7 +259,7 @@ fn lab_to_rgb(l: u8, a: i8, b: i8) -> (u8, u8, u8) {
     let g = x * -0.9689 + y * 1.8758 + z * 0.0415;
     let b = x * 0.0557 + y * -0.2040 + z * 1.0570;
 
-    let clamp = |v: f32| (v.max(0.0).min(1.0) * 255.0) as u8;
+    let clamp = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
     (clamp(r), clamp(g), clamp(b))
 }
 

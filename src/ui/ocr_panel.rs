@@ -1,9 +1,9 @@
 //! Panel de OCR (imagen a texto)
 
+use crate::app::{AppState, SourceType, TranslationRecord};
+use crate::lang::Language;
 use egui::{RichText, Ui, Vec2};
 use image::{ImageBuffer, Rgba};
-use crate::app::{AppState, TranslationRecord, SourceType};
-use crate::lang::Language;
 use uuid;
 
 pub struct OcrPanel {
@@ -20,22 +20,24 @@ impl OcrPanel {
     }
 
     pub fn show(&mut self, ui: &mut Ui, state: &AppState) {
-        let mut ui_state = state.ui_state.write();
+        let ui_state = state.ui_state.write();
 
         ui.heading("📷 OCR - Imagen a Texto");
         ui.separator();
 
         // Estado OCR
         let ocr_ready = state.ocr_engine.is_ready();
-        let status_text = if ocr_ready { "✅ Listo" } else { "⏳ Cargando..." };
+        let status_text = if ocr_ready {
+            "✅ Listo"
+        } else {
+            "⏳ Cargando..."
+        };
         ui.label(status_text);
         ui.separator();
 
         // Área de drop
-        let (rect, response) = ui.allocate_exact_size(
-            Vec2::new(ui.available_width(), 200.0),
-            egui::Sense::drag(),
-        );
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 200.0), egui::Sense::drag());
 
         let painter = ui.painter();
         let is_hovered = response.hovered();
@@ -45,7 +47,11 @@ impl OcrPanel {
             ui.style().visuals.extreme_bg_color
         };
         painter.rect_filled(rect, 8.0, bg_color);
-        painter.rect_stroke(rect, 8.0, ui.style().visuals.widgets.noninteractive.bg_stroke);
+        painter.rect_stroke(
+            rect,
+            8.0,
+            ui.style().visuals.widgets.noninteractive.bg_stroke,
+        );
 
         painter.text(
             rect.center(),
@@ -59,8 +65,12 @@ impl OcrPanel {
         #[cfg(not(target_os = "android"))]
         if response.clicked() {
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Imágenes", &["png", "jpg", "jpeg", "bmp", "tiff", "webp", "gif"])
-                .pick_file() {
+                .add_filter(
+                    "Imágenes",
+                    &["png", "jpg", "jpeg", "bmp", "tiff", "webp", "gif"],
+                )
+                .pick_file()
+            {
                 if let Ok(img) = image::open(&path) {
                     self.dropped_image = Some(img.to_rgba8());
                     self.processing = true;
@@ -111,13 +121,14 @@ impl OcrPanel {
             ui.horizontal(|ui| {
                 let btn = ui.add_enabled(
                     state.ocr_engine.is_ready() && !self.processing,
-                    egui::Button::new(RichText::new("🔍 Procesar OCR").size(16.0)).min_size([150.0, 40.0].into())
+                    egui::Button::new(RichText::new("🔍 Procesar OCR").size(16.0))
+                        .min_size([150.0, 40.0].into()),
                 );
 
                 if btn.clicked() {
                     if let Some(img) = self.dropped_image.clone() {
                         self.processing = true;
-                        
+
                         // Procesar OCR en hilo separado
                         let ocr_engine = state.ocr_engine.clone();
                         let translator = state.translator.clone();
@@ -125,21 +136,26 @@ impl OcrPanel {
                         let history = state.history.clone();
                         let ui_state = state.ui_state.clone();
                         let settings = state.settings.read().clone();
-                        
+
                         std::thread::spawn(move || {
                             let start = std::time::Instant::now();
                             if let Ok(result) = ocr_engine.recognize(&img) {
                                 if !result.text.trim().is_empty() {
                                     ui_state.write().ocr_result = Some(result.text.clone());
 
-                                    let source_lang = if settings.translation.source_lang == Language::Auto {
-                                        lang_detector.detect(&result.text).unwrap_or(Language::English)
-                                    } else {
-                                        settings.translation.source_lang
-                                    };
+                                    let source_lang =
+                                        if settings.translation.source_lang == Language::Auto {
+                                            lang_detector
+                                                .detect(&result.text)
+                                                .unwrap_or(Language::English)
+                                        } else {
+                                            settings.translation.source_lang
+                                        };
                                     let target_lang = settings.translation.target_lang;
 
-                                    if let Ok(translated) = translator.translate(&result.text, source_lang, target_lang) {
+                                    if let Ok(translated) =
+                                        translator.translate(&result.text, source_lang, target_lang)
+                                    {
                                         let record = TranslationRecord {
                                             id: uuid::Uuid::new_v4(),
                                             timestamp: chrono::Local::now(),
@@ -151,7 +167,12 @@ impl OcrPanel {
                                             duration_ms: start.elapsed().as_millis() as u64,
                                         };
                                         history.write().insert(0, record);
-                                        ui_state.write().last_ocr_result = Some((result.text, translated, source_lang, target_lang));
+                                        ui_state.write().last_ocr_result = Some((
+                                            result.text,
+                                            translated,
+                                            source_lang,
+                                            target_lang,
+                                        ));
                                         ui_state.write().needs_repaint = true;
                                     }
                                 }
@@ -182,14 +203,16 @@ impl OcrPanel {
             ui.heading("📄 Resultado OCR");
             ui.add_space(4.0);
 
-            egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
-                egui::TextEdit::multiline(&mut result.clone())
-                    .desired_rows(6)
-                    .desired_width(f32::INFINITY)
-                    .font(egui::FontId::monospace(13.0))
-                    .frame(true)
-                    .show(ui);
-            });
+            egui::ScrollArea::vertical()
+                .max_height(150.0)
+                .show(ui, |ui| {
+                    egui::TextEdit::multiline(&mut result.clone())
+                        .desired_rows(6)
+                        .desired_width(f32::INFINITY)
+                        .font(egui::FontId::monospace(13.0))
+                        .frame(true)
+                        .show(ui);
+                });
 
             ui.horizontal(|ui| {
                 if ui.button("📋 Copiar").clicked() {

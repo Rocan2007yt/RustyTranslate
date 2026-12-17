@@ -5,33 +5,20 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use directories::ProjectDirs;
-use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 use crate::lang::Language;
 use crate::translation::TranslationEngine;
 
 /// Configuración principal de la aplicación
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppSettings {
     pub translation: TranslationSettings,
     pub ocr: OcrSettings,
     pub ui: UiSettings,
     pub hotkeys: HotkeySettings,
     pub advanced: AdvancedSettings,
-}
-
-impl Default for AppSettings {
-    fn default() -> Self {
-        Self {
-            translation: TranslationSettings::default(),
-            ocr: OcrSettings::default(),
-            ui: UiSettings::default(),
-            hotkeys: HotkeySettings::default(),
-            advanced: AdvancedSettings::default(),
-        }
-    }
 }
 
 impl AppSettings {
@@ -62,8 +49,9 @@ impl AppSettings {
     }
 
     fn project_dirs() -> Result<ProjectDirs> {
-        ProjectDirs::from("com", "rustytranslate", "RustyTranslate")
-            .ok_or_else(|| anyhow::anyhow!("No se pudieron determinar los directorios del proyecto"))
+        ProjectDirs::from("com", "rustytranslate", "RustyTranslate").ok_or_else(|| {
+            anyhow::anyhow!("No se pudieron determinar los directorios del proyecto")
+        })
     }
 
     fn legacy_project_dirs() -> Option<ProjectDirs> {
@@ -379,13 +367,18 @@ impl ModelManager {
     fn parse_argos_filename(&self, filename: &str) -> Option<TranslationModel> {
         let name = filename.strip_suffix(".argosmodel")?;
         let parts: Vec<&str> = name.split('-').collect();
-        if parts.len() != 2 { return None; }
+        if parts.len() != 2 {
+            return None;
+        }
         let lang_pair = parts[1];
         let langs: Vec<&str> = lang_pair.split('_').collect();
-        if langs.len() != 2 { return None; }
+        if langs.len() != 2 {
+            return None;
+        }
 
         let size = std::fs::metadata(self.translation_models_dir.join(filename))
-            .map(|m| m.len()).unwrap_or(0);
+            .map(|m| m.len())
+            .unwrap_or(0);
 
         Some(TranslationModel {
             from_lang: langs[0].to_string(),
@@ -400,9 +393,18 @@ impl ModelManager {
     fn update_status(&self) {
         let mut status = self.status.write();
         status.translation_ready = !self.available_translation_models.is_empty();
-        status.ocr_ready = self.available_ocr_models.iter().any(|m| m.filename.contains("det"))
-            && self.available_ocr_models.iter().any(|m| m.filename.contains("rec"))
-            && self.available_ocr_models.iter().any(|m| m.filename.contains("keys"));
+        status.ocr_ready = self
+            .available_ocr_models
+            .iter()
+            .any(|m| m.filename.contains("det"))
+            && self
+                .available_ocr_models
+                .iter()
+                .any(|m| m.filename.contains("rec"))
+            && self
+                .available_ocr_models
+                .iter()
+                .any(|m| m.filename.contains("keys"));
     }
 
     pub fn is_translation_ready(&self) -> bool {
@@ -428,16 +430,28 @@ impl ModelManager {
     pub fn get_translation_model_path(&self, from: &str, to: &str) -> Option<PathBuf> {
         let filename = format!("translate-{}_{}-1_1.argosmodel", from, to);
         let path = self.translation_models_dir.join(&filename);
-        if path.exists() { Some(path) } else { None }
+        if path.exists() {
+            Some(path)
+        } else {
+            None
+        }
     }
 
     pub fn find_model_path(&self, filename: &str) -> Option<PathBuf> {
         let path = self.translation_models_dir.join(filename);
-        if path.exists() { Some(path) } else { None }
+        if path.exists() {
+            Some(path)
+        } else {
+            None
+        }
     }
 
     pub fn get_ocr_model_path(&self, name: &str) -> Option<PathBuf> {
         let path = self.ocr_models_dir.join(name);
-        if path.exists() { Some(path) } else { None }
+        if path.exists() {
+            Some(path)
+        } else {
+            None
+        }
     }
 }

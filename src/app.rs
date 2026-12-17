@@ -4,19 +4,19 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use egui::Context;
-use parking_lot::{RwLock, Mutex};
-use tracing::{debug, info, warn};
+use parking_lot::{Mutex, RwLock};
+use tracing::info;
 
 use crate::generated::model_paths;
 use crate::lang::{Language, LanguageDetector};
 use crate::ocr::{OcrEngine, OcrFactory};
 use crate::settings::{AppSettings, ModelManager};
 use crate::translation::{TranslationCache, Translator};
+use crate::ui::components::Toasts;
 use crate::ui::{
     history_panel::HistoryPanel, ocr_panel::OcrPanel, settings_panel::SettingsPanel,
     translator_panel::TranslatorPanel, UiState,
 };
-use crate::ui::components::Toasts;
 
 /// Estado global compartido entre paneles
 pub struct AppState {
@@ -64,7 +64,7 @@ pub struct TraductorApp {
 }
 
 impl TraductorApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         let settings = AppSettings::load().unwrap_or_default();
         let settings = Arc::new(RwLock::new(settings));
 
@@ -81,15 +81,16 @@ impl TraductorApp {
             translation_cache.clone(),
         ));
 
-        let ocr_engine: Arc<dyn OcrEngine> =
-            OcrFactory::create(settings.read().ocr.clone());
+        let ocr_engine: Arc<dyn OcrEngine> = OcrFactory::create(settings.read().ocr.clone());
 
         let history = Arc::new(RwLock::new(Self::load_history()));
 
         let ui_state = Arc::new(RwLock::new(UiState::default()));
-        let toasts = Arc::new(Mutex::new(crate::ui::components::Toasts::new()
-            .with_anchor(crate::ui::components::Anchor::BottomRight)
-            .with_margin(egui::Vec2::new(16.0, 16.0))));
+        let toasts = Arc::new(Mutex::new(
+            crate::ui::components::Toasts::new()
+                .with_anchor(crate::ui::components::Anchor::BottomRight)
+                .with_margin(egui::Vec2::new(16.0, 16.0)),
+        ));
 
         let state = AppState {
             settings,
@@ -184,7 +185,7 @@ impl TraductorApp {
         self.state.toasts.lock().error(msg);
     }
 
-    fn toast_warning(&self, msg: &str) {
+    fn _toast_warning(&self, msg: &str) {
         self.state.toasts.lock().warning(msg);
     }
 
@@ -195,7 +196,7 @@ impl TraductorApp {
 
 impl eframe::App for TraductorApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
-        let dt = self.last_frame_time.elapsed().as_secs_f32();
+        let _dt = self.last_frame_time.elapsed().as_secs_f32();
         self.last_frame_time = Instant::now();
 
         self.state.toasts.lock().show(ctx);
@@ -271,15 +272,25 @@ impl eframe::App for TraductorApp {
                     ("📷", "OCR / Imagen", 1),
                     ("📜", "Historial", 2),
                 ];
-                
-                let show_vals = [ui_state.show_translator, ui_state.show_ocr, ui_state.show_history];
-                
+
+                let show_vals = [
+                    ui_state.show_translator,
+                    ui_state.show_ocr,
+                    ui_state.show_history,
+                ];
+
                 for (icon, label, idx) in panels {
                     let mut visible = show_vals[idx];
-                    let btn = egui::Button::new(egui::RichText::new(format!("{}  {}", icon, label)).size(16.0))
-                        .fill(if visible { ui.style().visuals.selection.bg_fill } else { egui::Color32::TRANSPARENT })
-                        .frame(true)
-                        .min_size([180.0, 40.0].into());
+                    let btn = egui::Button::new(
+                        egui::RichText::new(format!("{}  {}", icon, label)).size(16.0),
+                    )
+                    .fill(if visible {
+                        ui.style().visuals.selection.bg_fill
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    })
+                    .frame(true)
+                    .min_size([180.0, 40.0].into());
                     if ui.add(btn).clicked() {
                         visible = !visible;
                         match idx {
@@ -296,9 +307,19 @@ impl eframe::App for TraductorApp {
                 let settings = self.state.settings.read();
                 ui.label("Idiomas:");
                 ui.horizontal(|ui| {
-                    self.language_combo(ui, "De:", &mut settings.translation.source_lang.clone(), true);
+                    self.language_combo(
+                        ui,
+                        "De:",
+                        &mut settings.translation.source_lang.clone(),
+                        true,
+                    );
                     ui.add(egui::Label::new("→").selectable(false));
-                    self.language_combo(ui, "A:", &mut settings.translation.target_lang.clone(), false);
+                    self.language_combo(
+                        ui,
+                        "A:",
+                        &mut settings.translation.target_lang.clone(),
+                        false,
+                    );
                 });
 
                 ui.separator();
@@ -327,12 +348,12 @@ impl eframe::App for TraductorApp {
 
             egui::TopBottomPanel::top("main_tabs").show_inside(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    let tabs = [
-                        ("📝 Traductor", 0),
-                        ("📷 OCR", 1),
-                        ("📜 Historial", 2),
+                    let tabs = [("📝 Traductor", 0), ("📷 OCR", 1), ("📜 Historial", 2)];
+                    let show_vals = [
+                        ui_state.show_translator,
+                        ui_state.show_ocr,
+                        ui_state.show_history,
                     ];
-                    let show_vals = [ui_state.show_translator, ui_state.show_ocr, ui_state.show_history];
                     for (label, idx) in tabs {
                         let mut active = show_vals[idx];
                         let response = ui.selectable_label(active, label);
@@ -362,7 +383,8 @@ impl eframe::App for TraductorApp {
             }
 
             if ui_state.show_settings {
-                self.settings_panel.show(ui, &self.state, &mut ui_state.show_settings);
+                self.settings_panel
+                    .show(ui, &self.state, &mut ui_state.show_settings);
             }
 
             if ui_state.show_about {
@@ -403,13 +425,20 @@ impl eframe::App for TraductorApp {
 impl TraductorApp {
     fn language_combo(&self, ui: &mut egui::Ui, label: &str, lang: &mut Language, is_source: bool) {
         ui.label(label);
-        egui::ComboBox::from_id_salt(format!("lang_combo_{}", if is_source { "src" } else { "tgt" }))
-            .selected_text(format!("{} {}", lang.flag(), lang.name()))
-            .show_ui(ui, |ui| {
-                for lang_option in Language::common() {
-                    ui.selectable_value(lang, lang_option, format!("{} {}", lang_option.flag(), lang_option.name()));
-                }
-            });
+        egui::ComboBox::from_id_salt(format!(
+            "lang_combo_{}",
+            if is_source { "src" } else { "tgt" }
+        ))
+        .selected_text(format!("{} {}", lang.flag(), lang.name()))
+        .show_ui(ui, |ui| {
+            for lang_option in Language::common() {
+                ui.selectable_value(
+                    lang,
+                    lang_option,
+                    format!("{} {}", lang_option.flag(), lang_option.name()),
+                );
+            }
+        });
     }
 
     fn swap_languages(&self) {
@@ -446,7 +475,10 @@ impl TraductorApp {
                 drop(settings);
 
                 let source_lang = if source_lang == Language::Auto {
-                    self.state.lang_detector.detect(&text).unwrap_or(Language::English)
+                    self.state
+                        .lang_detector
+                        .detect(&text)
+                        .unwrap_or(Language::English)
                 } else {
                     source_lang
                 };
@@ -490,8 +522,12 @@ impl TraductorApp {
     #[cfg(not(target_os = "android"))]
     fn handle_image_open_dialog(&self, _ui: &mut egui::Ui) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Imágenes", &["png", "jpg", "jpeg", "bmp", "tiff", "webp", "gif"])
-            .pick_file() {
+            .add_filter(
+                "Imágenes",
+                &["png", "jpg", "jpeg", "bmp", "tiff", "webp", "gif"],
+            )
+            .pick_file()
+        {
             if let Ok(img) = image::open(&path) {
                 let rgba = img.to_rgba8();
                 self.process_ocr_image(rgba);
@@ -514,13 +550,17 @@ impl TraductorApp {
                     ui_state.write().ocr_result = Some(result.text.clone());
 
                     let source_lang = if settings.translation.source_lang == Language::Auto {
-                        lang_detector.detect(&result.text).unwrap_or(Language::English)
+                        lang_detector
+                            .detect(&result.text)
+                            .unwrap_or(Language::English)
                     } else {
                         settings.translation.source_lang
                     };
                     let target_lang = settings.translation.target_lang;
 
-                    if let Ok(translated) = translator.translate(&result.text, source_lang, target_lang) {
+                    if let Ok(translated) =
+                        translator.translate(&result.text, source_lang, target_lang)
+                    {
                         let record = TranslationRecord {
                             id: uuid::Uuid::new_v4(),
                             timestamp: chrono::Local::now(),
@@ -532,7 +572,8 @@ impl TraductorApp {
                             duration_ms: start.elapsed().as_millis() as u64,
                         };
                         history.write().insert(0, record);
-                        ui_state.write().last_ocr_result = Some((result.text, translated, source_lang, target_lang));
+                        ui_state.write().last_ocr_result =
+                            Some((result.text, translated, source_lang, target_lang));
                         ui_state.write().needs_repaint = true;
                     }
                 }

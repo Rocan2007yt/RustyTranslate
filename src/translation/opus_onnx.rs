@@ -1,6 +1,5 @@
 //! Backend de traducción usando OPUS-MT + ONNX Runtime
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
@@ -10,7 +9,7 @@ use tracing::{debug, info};
 
 use crate::lang::Language;
 use crate::settings::ModelManager;
-use crate::translation::{TranslationBackend, TranslationSettings};
+use crate::translation::TranslationSettings;
 
 /// Backend OPUS-MT ONNX
 pub struct OpusOnnxBackend {
@@ -61,17 +60,21 @@ impl OpusOnnxBackend {
         }
 
         let model_filename = format!("opus-mt-{}-{}.onnx", from.code(), to.code());
-        let model_path = self.model_manager.find_model_path(&model_filename)
+        let model_path = self
+            .model_manager
+            .find_model_path(&model_filename)
             .ok_or_else(|| anyhow!("Modelo OPUS-MT no encontrado: {}", model_filename))?;
 
         let tokenizer_filename = format!("opus-mt-{}-{}-tokenizer.json", from.code(), to.code());
-        let tokenizer_path = self.model_manager.find_model_path(&tokenizer_filename)
+        let tokenizer_path = self
+            .model_manager
+            .find_model_path(&tokenizer_filename)
             .ok_or_else(|| anyhow!("Tokenizer OPUS-MT no encontrado: {}", tokenizer_filename))?;
 
         let env = ort_environment()?;
         // ort::Error no es Send+Sync en rc.15: convertir a String vía anyhow
-        let mut builder = Session::builder(env)
-            .map_err(|e| anyhow!("Error creando sesión ONNX: {e}"))?;
+        let mut builder =
+            Session::builder(env).map_err(|e| anyhow!("Error creando sesión ONNX: {e}"))?;
         builder = builder
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(|e| anyhow!("Error creando sesión ONNX: {e}"))?;
@@ -82,8 +85,16 @@ impl OpusOnnxBackend {
             .commit_from_file(&model_path)
             .map_err(|e| anyhow!("Error cargando modelo ONNX: {e}"))?;
 
-        let input_names: Vec<String> = session.inputs().iter().map(|i| i.name().to_string()).collect();
-        let output_names: Vec<String> = session.outputs().iter().map(|o| o.name().to_string()).collect();
+        let input_names: Vec<String> = session
+            .inputs()
+            .iter()
+            .map(|i| i.name().to_string())
+            .collect();
+        let output_names: Vec<String> = session
+            .outputs()
+            .iter()
+            .map(|o| o.name().to_string())
+            .collect();
 
         let opus_session = OpusSession {
             session: Arc::new(parking_lot::Mutex::new(session)),
@@ -95,26 +106,35 @@ impl OpusOnnxBackend {
             .map_err(|e| anyhow!("Error cargando tokenizer: {}", e))?;
         let tokenizer = Arc::new(tokenizer);
 
-        self.sessions.write().insert(key.clone(), OpusSession {
-            session: Arc::clone(&opus_session.session),
-            input_names: opus_session.input_names.clone(),
-            output_names: opus_session.output_names.clone(),
-        });
+        self.sessions.write().insert(
+            key.clone(),
+            OpusSession {
+                session: Arc::clone(&opus_session.session),
+                input_names: opus_session.input_names.clone(),
+                output_names: opus_session.output_names.clone(),
+            },
+        );
         self.tokenizers.write().insert(key, tokenizer);
 
-        info!("Sesión OPUS-MT cargada para {} -> {}", from.code(), to.code());
+        info!(
+            "Sesión OPUS-MT cargada para {} -> {}",
+            from.code(),
+            to.code()
+        );
         Ok(opus_session)
     }
 
     fn tokenize(&self, tokenizer: &Tokenizer, text: &str) -> Result<Vec<i64>> {
-        let encoding = tokenizer.encode(text, true)
+        let encoding = tokenizer
+            .encode(text, true)
             .map_err(|e| anyhow!("Error tokenizando: {}", e))?;
         Ok(encoding.get_ids().iter().map(|&id| id as i64).collect())
     }
 
     fn detokenize(&self, tokenizer: &Tokenizer, tokens: &[i64]) -> Result<String> {
         let ids: Vec<u32> = tokens.iter().map(|&t| t as u32).collect();
-        let decoded = tokenizer.decode(&ids, false)
+        let decoded = tokenizer
+            .decode(&ids, false)
             .map_err(|e| anyhow!("Error decodificando: {}", e))?;
         Ok(decoded)
     }
@@ -126,13 +146,15 @@ impl crate::translation::TranslationBackend for OpusOnnxBackend {
     }
 
     fn is_ready(&self) -> bool {
-        self.model_manager.translation_models()
+        self.model_manager
+            .translation_models()
             .iter()
             .any(|m| m.filename.starts_with("opus-mt-"))
     }
 
     fn supported_pairs(&self) -> Vec<(Language, Language)> {
-        self.model_manager.translation_models()
+        self.model_manager
+            .translation_models()
             .iter()
             .filter_map(|m| {
                 if m.filename.starts_with("opus-mt-") {
@@ -157,7 +179,8 @@ impl crate::translation::TranslationBackend for OpusOnnxBackend {
 
         let session = self.get_session(from, to)?;
         let tokenizers = self.tokenizers.read();
-        let tokenizer = tokenizers.get(&format!("{}-{}", from.code(), to.code()))
+        let tokenizer = tokenizers
+            .get(&format!("{}-{}", from.code(), to.code()))
             .ok_or_else(|| anyhow!("Tokenizer no encontrado"))?;
 
         let input_ids = self.tokenize(tokenizer, text)?;
@@ -178,7 +201,13 @@ impl crate::translation::TranslationBackend for OpusOnnxBackend {
         drop(session_guard);
         let translated = self.detokenize(tokenizer, &output_ids)?;
 
-        debug!("OPUS-MT: {} -> {}: {} chars -> {} chars", from.code(), to.code(), text.len(), translated.len());
+        debug!(
+            "OPUS-MT: {} -> {}: {} chars -> {} chars",
+            from.code(),
+            to.code(),
+            text.len(),
+            translated.len()
+        );
 
         Ok(translated)
     }
@@ -193,6 +222,7 @@ impl crate::translation::TranslationBackend for OpusOnnxBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::translation::TranslationBackend;
 
     #[test]
     fn test_opus_backend_creation() {

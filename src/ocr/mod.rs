@@ -1,15 +1,14 @@
 //! Módulo OCR con sherpa-onnx PP-OCRv4
 
+pub mod preprocess;
 #[cfg(feature = "sherpa-ocr")]
 pub mod sherpa;
-pub mod preprocess;
 
 use std::sync::Arc;
 
 use anyhow::Result;
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
-use tracing::{debug, info};
 
 use crate::settings::OcrSettings;
 
@@ -39,7 +38,11 @@ pub trait OcrEngine: Send + Sync {
     fn name(&self) -> &'static str;
     fn is_ready(&self) -> bool;
     fn recognize(&self, image: &RgbaImage) -> Result<OcrResult>;
-    fn recognize_with_regions(&self, image: &RgbaImage, regions: &[(i32, i32, i32, i32)]) -> Result<Vec<OcrResult>>;
+    fn recognize_with_regions(
+        &self,
+        image: &RgbaImage,
+        regions: &[(i32, i32, i32, i32)],
+    ) -> Result<Vec<OcrResult>>;
     fn shutdown(&self);
 }
 
@@ -73,32 +76,40 @@ mod mock_ocr {
     use super::*;
     use crate::ocr::OcrConfig;
     use std::path::PathBuf;
-    
+
     pub struct MockOcr;
-    
+
     impl MockOcr {
         pub fn new(_models_dir: PathBuf, _config: OcrConfig) -> Self {
             Self
         }
     }
-    
+
     impl OcrEngine for MockOcr {
         fn name(&self) -> &'static str {
             "Mock OCR (sin feature sherpa-ocr)"
         }
-        
+
         fn is_ready(&self) -> bool {
             false
         }
-        
+
         fn recognize(&self, _image: &RgbaImage) -> Result<OcrResult> {
-            Err(anyhow::anyhow!("OCR no disponible. Habilita feature 'sherpa-ocr'"))
+            Err(anyhow::anyhow!(
+                "OCR no disponible. Habilita feature 'sherpa-ocr'"
+            ))
         }
-        
-        fn recognize_with_regions(&self, _image: &RgbaImage, _regions: &[(i32, i32, i32, i32)]) -> Result<Vec<OcrResult>> {
-            Err(anyhow::anyhow!("OCR no disponible. Habilita feature 'sherpa-ocr'"))
+
+        fn recognize_with_regions(
+            &self,
+            _image: &RgbaImage,
+            _regions: &[(i32, i32, i32, i32)],
+        ) -> Result<Vec<OcrResult>> {
+            Err(anyhow::anyhow!(
+                "OCR no disponible. Habilita feature 'sherpa-ocr'"
+            ))
         }
-        
+
         fn shutdown(&self) {}
     }
 }
@@ -110,16 +121,12 @@ impl OcrFactory {
     pub fn create(settings: OcrSettings) -> Arc<dyn OcrEngine> {
         match settings.engine {
             #[cfg(feature = "sherpa-ocr")]
-            crate::settings::OcrEngineType::SherpaOnnx => {
-                Arc::new(sherpa::SherpaOcr::new(
-                    "assets/models/ocr".into(),
-                    settings.into(),
-                ))
-            }
+            crate::settings::OcrEngineType::SherpaOnnx => Arc::new(sherpa::SherpaOcr::new(
+                "assets/models/ocr".into(),
+                settings.into(),
+            )),
             #[cfg(not(feature = "sherpa-ocr"))]
-            crate::settings::OcrEngineType::SherpaOnnx => {
-                Arc::new(mock_ocr::MockOcr)
-            }
+            crate::settings::OcrEngineType::SherpaOnnx => Arc::new(mock_ocr::MockOcr),
             crate::settings::OcrEngineType::Tesseract => {
                 #[cfg(feature = "sherpa-ocr")]
                 {

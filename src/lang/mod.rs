@@ -1,7 +1,7 @@
 //! Módulo de idiomas y detección
 
 use lingua::{Language as LinguaLanguage, LanguageDetectorBuilder};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
 
@@ -295,7 +295,8 @@ impl LanguageDetector {
             LinguaLanguage::Vietnamese,
             LinguaLanguage::Indonesian,
             LinguaLanguage::Malay,
-        ]).build();
+        ])
+        .build();
 
         Self { detector }
     }
@@ -305,8 +306,9 @@ impl LanguageDetector {
             return None;
         }
 
-        self.detector.detect_language_of(text)
-            .and_then(|l| Self::lingua_to_language(l))
+        self.detector
+            .detect_language_of(text)
+            .and_then(Self::lingua_to_language)
     }
 
     pub fn detect_with_confidence(&self, text: &str) -> Option<(Language, f64)> {

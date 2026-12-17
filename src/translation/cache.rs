@@ -27,7 +27,7 @@ pub struct CacheStats {
 #[derive(Debug, Clone)]
 struct CacheEntry {
     value: String,
-    created: Instant,
+    _created: Instant,
     last_accessed: Instant,
     access_count: u64,
     size_bytes: usize,
@@ -87,13 +87,16 @@ impl TranslationCache {
     pub fn insert(&self, key: String, value: String) {
         let size = key.len() + value.len();
         let mut cache = self.cache.write();
-        cache.put(key, CacheEntry {
-            value,
-            created: Instant::now(),
-            last_accessed: Instant::now(),
-            access_count: 1,
-            size_bytes: size,
-        });
+        cache.put(
+            key,
+            CacheEntry {
+                value,
+                _created: Instant::now(),
+                last_accessed: Instant::now(),
+                access_count: 1,
+                size_bytes: size,
+            },
+        );
     }
 
     pub fn remove(&self, key: &str) -> bool {
@@ -116,17 +119,22 @@ impl TranslationCache {
             max_entries: cache.cap().get(),
             hits: stats.hits,
             misses: stats.misses,
-            hit_rate: if total > 0 { stats.hits as f64 / total as f64 } else { 0.0 },
+            hit_rate: if total > 0 {
+                stats.hits as f64 / total as f64
+            } else {
+                0.0
+            },
             memory_estimate_bytes: memory,
         }
     }
 
     pub fn top_entries(&self, n: usize) -> Vec<(String, String, u64)> {
         let cache = self.cache.read();
-        let mut entries: Vec<_> = cache.iter()
+        let mut entries: Vec<_> = cache
+            .iter()
             .map(|(k, v)| (k.clone(), v.value.clone(), v.access_count))
             .collect();
-        entries.sort_by(|a, b| b.2.cmp(&a.2));
+        entries.sort_by_key(|a| std::cmp::Reverse(a.2));
         entries.into_iter().take(n).collect()
     }
 
@@ -134,7 +142,8 @@ impl TranslationCache {
         let path = self.persist_path.read().clone();
         if let Some(path) = path {
             let cache = self.cache.read();
-            let entries: Vec<_> = cache.iter()
+            let entries: Vec<_> = cache
+                .iter()
                 .map(|(k, v)| (k.clone(), v.value.clone()))
                 .collect();
 
@@ -154,13 +163,16 @@ impl TranslationCache {
                 if let Ok(entries) = Vec::<(String, String)>::deserialize(&mut de) {
                     let mut cache = self.cache.write();
                     for (k, v) in entries {
-                        cache.put(k, CacheEntry {
-                            value: v,
-                            created: Instant::now(),
-                            last_accessed: Instant::now(),
-                            access_count: 0,
-                            size_bytes: 0,
-                        });
+                        cache.put(
+                            k,
+                            CacheEntry {
+                                value: v,
+                                _created: Instant::now(),
+                                last_accessed: Instant::now(),
+                                access_count: 0,
+                                size_bytes: 0,
+                            },
+                        );
                     }
                     debug!("Cache cargado: {} entradas", cache.len());
                 }
@@ -224,5 +236,9 @@ impl SimpleCache {
 
     pub fn len(&self) -> usize {
         self.cache.read().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cache.read().is_empty()
     }
 }

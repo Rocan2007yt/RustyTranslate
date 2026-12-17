@@ -22,18 +22,13 @@ struct Toast {
     duration: Duration,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Anchor {
     TopLeft,
     TopRight,
     BottomLeft,
+    #[default]
     BottomRight,
-}
-
-impl Default for Anchor {
-    fn default() -> Self {
-        Anchor::BottomRight
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +92,7 @@ impl Toasts {
 
     pub fn show(&mut self, ctx: &egui::Context) {
         let mut toasts_to_remove = Vec::new();
-        
+
         for (i, toast) in self.toasts.iter_mut().enumerate() {
             let elapsed = toast.created.elapsed();
             if elapsed >= toast.duration {
@@ -108,9 +103,18 @@ impl Toasts {
             // Calcular posición
             let (x, y) = match self.anchor {
                 Anchor::TopLeft => (self.margin.x, self.margin.y + i as f32 * 80.0),
-                Anchor::TopRight => (ctx.screen_rect().width() - self.margin.x - 300.0, self.margin.y + i as f32 * 80.0),
-                Anchor::BottomLeft => (self.margin.x, ctx.screen_rect().height() - self.margin.y - (i as f32 + 1.0) * 80.0),
-                Anchor::BottomRight => (ctx.screen_rect().width() - self.margin.x - 300.0, ctx.screen_rect().height() - self.margin.y - (i as f32 + 1.0) * 80.0),
+                Anchor::TopRight => (
+                    ctx.screen_rect().width() - self.margin.x - 300.0,
+                    self.margin.y + i as f32 * 80.0,
+                ),
+                Anchor::BottomLeft => (
+                    self.margin.x,
+                    ctx.screen_rect().height() - self.margin.y - (i as f32 + 1.0) * 80.0,
+                ),
+                Anchor::BottomRight => (
+                    ctx.screen_rect().width() - self.margin.x - 300.0,
+                    ctx.screen_rect().height() - self.margin.y - (i as f32 + 1.0) * 80.0,
+                ),
             };
 
             let color = match toast.kind {
@@ -130,7 +134,11 @@ impl Toasts {
                         .inner_margin(egui::Margin::same(12.0))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(&toast.message).color(Color32::WHITE).size(14.0));
+                                ui.label(
+                                    RichText::new(&toast.message)
+                                        .color(Color32::WHITE)
+                                        .size(14.0),
+                                );
                             });
                         });
                 });
@@ -157,10 +165,19 @@ pub fn language_combo_box(ui: &mut Ui, label: &str, current: &mut Language, id_s
 }
 
 /// Panel de idiomas (selector fuente/destino con intercambio)
-pub fn language_selector_panel(ui: &mut Ui, source: &mut Language, target: &mut Language, on_swap: impl FnOnce()) {
+pub fn language_selector_panel(
+    ui: &mut Ui,
+    source: &mut Language,
+    target: &mut Language,
+    on_swap: impl FnOnce(),
+) {
     ui.horizontal(|ui| {
         language_combo_box(ui, "De:", source, "source_lang");
-        if ui.button(RichText::new("⇄").size(20.0)).on_hover_text("Intercambiar idiomas").clicked() {
+        if ui
+            .button(RichText::new("⇄").size(20.0))
+            .on_hover_text("Intercambiar idiomas")
+            .clicked()
+        {
             on_swap();
         }
         language_combo_box(ui, "A:", target, "target_lang");
@@ -193,10 +210,18 @@ pub enum StatusKind {
 /// Toast personalizado para &mut Toasts
 pub fn show_toast(toasts: &mut Toasts, message: &str, kind: ToastKind) {
     match kind {
-        ToastKind::Success => { toasts.success(message); }
-        ToastKind::Error => { toasts.error(message); }
-        ToastKind::Warning => { toasts.warning(message); }
-        ToastKind::Info => { toasts.info(message); }
+        ToastKind::Success => {
+            toasts.success(message);
+        }
+        ToastKind::Error => {
+            toasts.error(message);
+        }
+        ToastKind::Warning => {
+            toasts.warning(message);
+        }
+        ToastKind::Info => {
+            toasts.info(message);
+        }
     }
 }
 
@@ -204,18 +229,34 @@ pub fn show_toast(toasts: &mut Toasts, message: &str, kind: ToastKind) {
 pub fn show_toast_mutex(toasts: &parking_lot::Mutex<Toasts>, message: &str, kind: ToastKind) {
     let mut toasts_guard = toasts.lock();
     match kind {
-        ToastKind::Success => { toasts_guard.success(message); }
-        ToastKind::Error => { toasts_guard.error(message); }
-        ToastKind::Warning => { toasts_guard.warning(message); }
-        ToastKind::Info => { toasts_guard.info(message); }
+        ToastKind::Success => {
+            toasts_guard.success(message);
+        }
+        ToastKind::Error => {
+            toasts_guard.error(message);
+        }
+        ToastKind::Warning => {
+            toasts_guard.warning(message);
+        }
+        ToastKind::Info => {
+            toasts_guard.info(message);
+        }
     }
 }
 
 /// Barra de progreso con texto
 pub fn progress_bar_with_text(ui: &mut Ui, progress: f32, text: &str) {
     ui.horizontal(|ui| {
-        ui.add(egui::ProgressBar::new(progress).desired_width(200.0).show_percentage());
-        ui.label(RichText::new(text).size(12.0).color(ui.style().visuals.weak_text_color()));
+        ui.add(
+            egui::ProgressBar::new(progress)
+                .desired_width(200.0)
+                .show_percentage(),
+        );
+        ui.label(
+            RichText::new(text)
+                .size(12.0)
+                .color(ui.style().visuals.weak_text_color()),
+        );
     });
 }
 
@@ -230,7 +271,11 @@ pub fn separator_with_text(ui: &mut Ui, text: &str) {
         ui.add_space(8.0);
         ui.separator();
         ui.add_space(8.0);
-        ui.label(RichText::new(text).size(11.0).color(ui.style().visuals.weak_text_color()));
+        ui.label(
+            RichText::new(text)
+                .size(11.0)
+                .color(ui.style().visuals.weak_text_color()),
+        );
         ui.add_space(8.0);
         ui.separator();
         ui.add_space(8.0);

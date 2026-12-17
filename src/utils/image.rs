@@ -1,6 +1,6 @@
 //! Utilidades de imagen
 
-use image::{ImageBuffer, Rgba, Rgb, GrayImage};
+use image::{GrayImage, ImageBuffer, Rgb, Rgba};
 use std::path::Path;
 
 /// Cargar imagen desde archivo
@@ -42,12 +42,19 @@ pub fn resize_fit(
     max_height: u32,
 ) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
     let (width, height) = img.dimensions();
-    let scale = (max_width as f32 / width as f32).min(max_height as f32 / height as f32).min(1.0);
+    let scale = (max_width as f32 / width as f32)
+        .min(max_height as f32 / height as f32)
+        .min(1.0);
 
     let new_width = (width as f32 * scale) as u32;
     let new_height = (height as f32 * scale) as u32;
 
-    image::imageops::resize(img, new_width, new_height, image::imageops::FilterType::Lanczos3)
+    image::imageops::resize(
+        img,
+        new_width,
+        new_height,
+        image::imageops::FilterType::Lanczos3,
+    )
 }
 
 /// Recortar imagen

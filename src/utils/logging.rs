@@ -6,8 +6,8 @@ use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, Env
 
 /// Inicializar logging con archivo rotativo y consola
 pub fn init_logging(log_dir: Option<PathBuf>, log_level: &str) -> WorkerGuard {
-    let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new(log_level));
+    let env_filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(log_level));
 
     let console_layer = fmt::layer()
         .with_target(false)
@@ -50,8 +50,8 @@ pub fn init_logging(log_dir: Option<PathBuf>, log_level: &str) -> WorkerGuard {
 
 /// Inicializar logging simple (solo consola)
 pub fn init_simple_logging(log_level: &str) {
-    let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new(log_level));
+    let env_filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(log_level));
 
     fmt::fmt()
         .with_env_filter(env_filter)
