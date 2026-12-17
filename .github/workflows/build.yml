@@ -58,12 +58,12 @@ jobs:
       - name: Install sherpa-onnx native library (Windows)
         shell: pwsh
         run: |
-          $url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-win32-x64.zip"
-          $out = "$env:RUNNER_TEMP\sherpa-onnx.zip"
+          $url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-win-x64-shared-MD-Release-lib.tar.bz2"
+          $out = "$env:RUNNER_TEMP\sherpa-onnx.tar.bz2"
           Invoke-WebRequest -Uri $url -OutFile $out
-          Expand-Archive -Path $out -DestinationPath "$env:RUNNER_TEMP\sherpa-onnx" -Force
+          tar -xf $out -C "$env:RUNNER_TEMP\sherpa-onnx"
           # Copy lib to where cargo can find it
-          $libDir = "$env:RUNNER_TEMP\sherpa-onnx\sherpa-onnx-v1.13.8-win32-x64\lib"
+          $libDir = "$env:RUNNER_TEMP\sherpa-onnx\lib"
           if (Test-Path $libDir) {
             $env:LIB = "$libDir;$env:LIB"
             echo "$libDir" >> $env:GITHUB_PATH
@@ -134,9 +134,9 @@ jobs:
 
       - name: Install sherpa-onnx native library (Linux)
         run: |
-          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-linux-x64.tar.bz2
-          tar -xjf sherpa-onnx-v1.13.8-linux-x64.tar.bz2
-          sudo cp sherpa-onnx-v1.13.8-linux-x64/lib/*.so /usr/local/lib/
+          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-linux-x64-shared-lib.tar.bz2
+          tar -xjf sherpa-onnx-v1.13.8-linux-x64-shared-lib.tar.bz2
+          sudo cp lib/*.so /usr/local/lib/
           sudo ldconfig
 
       - name: Install appimagetool
@@ -249,11 +249,11 @@ jobs:
           if [ "${{ matrix.arch }}" = "arm64" ]; then
             ARCH="arm64"
           else
-            ARCH="x86_64"
+            ARCH="x64"
           fi
-          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-macos-${ARCH}.tar.bz2
-          tar -xjf sherpa-onnx-v1.13.8-macos-${ARCH}.tar.bz2
-          sudo cp sherpa-onnx-v1.13.8-macos-${ARCH}/lib/*.dylib /usr/local/lib/
+          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-osx-${ARCH}-shared-lib.tar.bz2
+          tar -xjf sherpa-onnx-v1.13.8-osx-${ARCH}-shared-lib.tar.bz2
+          sudo cp lib/*.dylib /usr/local/lib/
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -314,9 +314,9 @@ jobs:
 
       - name: Install sherpa-onnx native library (Linux host for Android cross-compile)
         run: |
-          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-linux-x64.tar.bz2
-          tar -xjf sherpa-onnx-v1.13.8-linux-x64.tar.bz2
-          sudo cp sherpa-onnx-v1.13.8-linux-x64/lib/*.so /usr/local/lib/
+          wget -q https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-linux-x64-shared-lib.tar.bz2
+          tar -xjf sherpa-onnx-v1.13.8-linux-x64-shared-lib.tar.bz2
+          sudo cp lib/*.so /usr/local/lib/
           sudo ldconfig
 
       - name: Cache cargo
