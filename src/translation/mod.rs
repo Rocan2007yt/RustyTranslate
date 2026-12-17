@@ -129,6 +129,7 @@ impl Translator {
             )),
             TranslationEngine::Auto => {
                 // Priority: argos-translate (if models ready) -> opus-onnx -> mock
+                // Use a single expression that covers all feature combinations
                 #[cfg(feature = "argos-translate")]
                 if model_manager.is_translation_ready() {
                     Box::new(argos::ArgosBackend::new(
@@ -143,19 +144,16 @@ impl Translator {
                             settings.clone(),
                         ))
                     }
-                    #[cfg(not(feature = "opus-onnx"))]
+                    #[cfg(all(not(feature = "opus-onnx"), feature = "argos-translate"))]
                     {
-                        #[cfg(feature = "argos-translate")]
-                        {
-                            Box::new(argos::ArgosBackend::new(
-                                model_manager.clone(),
-                                settings.clone(),
-                            ))
-                        }
-                        #[cfg(not(feature = "argos-translate"))]
-                        {
-                            Box::new(mock_backend::MockBackend)
-                        }
+                        Box::new(argos::ArgosBackend::new(
+                            model_manager.clone(),
+                            settings.clone(),
+                        ))
+                    }
+                    #[cfg(all(not(feature = "argos-translate"), not(feature = "opus-onnx")))]
+                    {
+                        Box::new(mock_backend::MockBackend)
                     }
                 }
             }
