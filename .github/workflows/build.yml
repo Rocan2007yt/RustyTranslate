@@ -22,9 +22,10 @@ jobs:
   build-windows:
     name: Build Windows (.exe + .msi)
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -32,8 +33,27 @@ jobs:
           toolchain: stable
           target: x86_64-pc-windows-msvc
 
-      - name: Install WiX Toolset
-        run: choco install wixtoolset --version 3.11.2
+      # WiX v3.14+ ya viene preinstalado en windows-latest; NO usar choco (fallaría downgrade)
+      - name: Add WiX to PATH
+        shell: pwsh
+        run: |
+          # WiX instalado típicamente en C:\Program Files (x86)\WiX Toolset v3.14\bin
+          $wixPaths = @(
+            "C:\Program Files (x86)\WiX Toolset v3.14\bin",
+            "C:\Program Files\WiX Toolset v3.14\bin",
+            "C:\Program Files (x86)\WiX Toolset v3.11\bin",
+            "C:\Program Files\WiX Toolset v3.11\bin"
+          )
+          foreach ($p in $wixPaths) {
+            if (Test-Path $p) {
+              echo "$p" >> $env:GITHUB_PATH
+              Write-Host "WiX found at: $p"
+              break
+            }
+          }
+
+      - name: Install cargo-bundle
+        run: cargo install cargo-bundle --version 0.7.0
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -63,6 +83,10 @@ jobs:
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
           $msi = Get-ChildItem "target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
+          if ($null -eq $msi) {
+            Write-Error "No se encontró .msi en target/release/bundle/msi"
+            exit 1
+          }
           $archive = "rustytranslate-v$version-windows-x64.msi"
           Copy-Item $msi.FullName $archive
           echo "MSI_ARCHIVE=$archive" >> $env:GITHUB_ENV
@@ -84,14 +108,15 @@ jobs:
   build-linux:
     name: Build Linux (.deb + .AppImage)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libudev-dev pkg-config libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf fuse libfuse2
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf fuse3 libfuse2t64 libsherpa-onnx-dev
 
       - name: Install appimagetool
         run: |
@@ -129,11 +154,16 @@ jobs:
         run: cargo bundle --release --no-default-features --features ci --format appimage
         env:
           CARGO_TERM_COLOR: always
+          APPIMAGE_EXTRACT_AND_RUN: 1
 
       - name: Rename .deb artifact
         run: |
           VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          DEB=$(ls target/release/bundle/deb/*.deb | head -n1)
+          DEB=$(ls target/release/bundle/deb/*.deb 2>/dev/null | head -n1)
+          if [ -z "$DEB" ]; then
+            echo "No se encontró .deb"
+            exit 1
+          fi
           ARCHIVE="rustytranslate-v${VERSION}-linux-x64.deb"
           cp "$DEB" "$ARCHIVE"
           echo "DEB_ARCHIVE=$ARCHIVE" >> $GITHUB_ENV
@@ -141,7 +171,11 @@ jobs:
       - name: Rename .AppImage artifact
         run: |
           VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          APPIMAGE=$(find target/release/bundle -name '*.AppImage' | head -n1)
+          APPIMAGE=$(find target/release/bundle -name '*.AppImage' 2>/dev/null | head -n1)
+          if [ -z "$APPIMAGE" ]; then
+            echo "No se encontró .AppImage"
+            exit 1
+          fi
           ARCHIVE="rustytranslate-v${VERSION}-linux-x64.AppImage"
           cp "$APPIMAGE" "$ARCHIVE"
           echo "APPIMAGE_ARCHIVE=$ARCHIVE" >> $GITHUB_ENV
@@ -164,18 +198,20 @@ jobs:
     name: Build macOS (${{ matrix.target }})
     continue-on-error: true
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - runner: macos-13
+          - runner: macos-15-intel
             target: x86_64-apple-darwin
             arch: x64
           - runner: macos-latest
             target: aarch64-apple-darwin
             arch: arm64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -200,7 +236,11 @@ jobs:
       - name: Rename artifact
         run: |
           VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          DMG=$(find target/release/bundle -name '*.dmg' | head -n1)
+          DMG=$(find target/release/bundle -name '*.dmg' 2>/dev/null | head -n1)
+          if [ -z "$DMG" ]; then
+            echo "No se encontró .dmg"
+            exit 1
+          fi
           ARCHIVE="rustytranslate-v${VERSION}-macos-${{ matrix.arch }}.dmg"
           cp "$DMG" "$ARCHIVE"
           echo "ARCHIVE=$ARCHIVE" >> $GITHUB_ENV
@@ -213,11 +253,12 @@ jobs:
           retention-days: 30
 
   build-android:
-    name: Build Android (.apk release)
+    name: Build Android (.apk debug)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install JDK 17
         uses: actions/setup-java@v5
@@ -257,21 +298,23 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
 
-      - name: Build RELEASE APK (unsigned, for sideload only)
+      # assembleDebug está firmado con debug keystore (instalable via adb/sideload)
+      # assembleRelease sin firmar no es instalable en ningún dispositivo
+      - name: Build DEBUG APK (signed with debug keystore)
         working-directory: android
-        run: gradle assembleRelease --no-daemon
+        run: gradle assembleDebug --no-daemon
 
       - name: Rename artifact
         run: |
           VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          ARCHIVE="rustytranslate-v${VERSION}-android-arm64-release-unsigned.apk"
-          cp android/app/build/outputs/apk/release/app-release-unsigned.apk "$ARCHIVE"
+          ARCHIVE="rustytranslate-v${VERSION}-android-arm64-debug.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$ARCHIVE"
           echo "ARCHIVE=$ARCHIVE" >> $GITHUB_ENV
 
       - name: Upload artifact
         uses: actions/upload-artifact@v6
         with:
-          name: android-arm64-release
+          name: android-arm64-debug
           path: ${{ env.ARCHIVE }}
           retention-days: 30
 
@@ -279,12 +322,14 @@ jobs:
     name: Create Release
     needs: [build-windows, build-linux, build-macos, build-android]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # Sin checkout: gh necesita el repo explicito o falla con
     # "failed to run git: not a git repository" al hacer view/create/upload.
     env:
       GH_REPO: ${{ github.repository }}
     # always(): si macOS falla/cancela por runner no adquirido, el resto de
     # plataformas (exigidas aqui) deben publicar igualmente la release.
+    # Usamos needs.<job>.result (no .outputs.result que no existe)
     if: ${{ always() && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' && needs.build-android.result == 'success' }}
     steps:
       - name: Download all artifacts
@@ -297,8 +342,8 @@ jobs:
         run: |
           ls -la artifacts/
           echo "macOS build results:" >> "$GITHUB_STEP_SUMMARY"
-          echo "  x64: ${{ needs.build-macos.outputs.result || 'skipped' }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "  arm64: ${{ needs.build-macos.outputs.result || 'skipped' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "  x64: ${{ needs.build-macos.result }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "  arm64: ${{ needs.build-macos.result }}" >> "$GITHUB_STEP_SUMMARY"
 
       # En workflow_dispatch el tag correcto es el input `version`
       # (antes se usaba github.ref_name = nombre de la rama, p. ej. "main").

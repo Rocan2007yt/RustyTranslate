@@ -208,7 +208,7 @@ impl TranslatorPanel {
             clipboard.set_text(text.to_string()).ok();
         }
         #[cfg(target_os = "android")]
-        let _ = state;
+        let _ = _state;
     }
 
     fn save_to_history(

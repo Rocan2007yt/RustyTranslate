@@ -1,6 +1,6 @@
 [package]
 name = "rustytranslate"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 description = "RustyTranslate - Traductor nativo offline con OCR - Rust + egui + sherpa-onnx + argos-translate"
 license = "MIT OR Apache-2.0"
@@ -25,55 +25,11 @@ Soporta Windows, macOS, Linux y Android. Sin conexion a internet:
 tus datos nunca salen de tu dispositivo.
 """
 copyright = "Copyright (c) 2026 Rocan2007yt"
-# Targets para todas las plataformas soportadas
-targets = ["msi", "appimage", "dmg", "deb"]
+# Minimum macOS version (flat key, supported by cargo-bundle 0.7.0)
+osx_minimum_system_version = "10.15"
 
 [package.metadata.bundle.linux]
 startup_wm_class = "rustytranslate"
-
-# Configuración Windows MSI (requiere WiX toolset instalado)
-[package.metadata.bundle.wix]
-# GUID único para el paquete MSI (genera uno nuevo con: uuidgen o [guid]::NewGuid().ToString() en PowerShell)
-upgrade_guid = "A1B2C3D4-E5F6-7890-ABCD-EF1234567890"
-# GUID para el producto (cambia solo si cambias la identidad del producto)
-product_guid = "F0E1D2C3-B4A5-9687-7890-FEDCBA098765"
-# Configuración de instalación
-license_rtf = "assets/license/LICENSE.rtf"
-banner_path = "assets/icons/banner.bmp"
-dialog_path = "assets/icons/dialog.bmp"
-# Fragmento WiX personalizado (opcional)
-# fragment_path = "assets/wix/custom.wxs"
-# Configuración de componentes
-fragment_refs = ["RustyTranslateComponents"]
-component_refs = ["RustyTranslateExecutable", "RustyTranslateIcons", "RustyTranslateStartMenu"]
-# Permisos de instalación
-install_scope = "perMachine"  # "perUser" para instalación por usuario
-install_level = "highestAvailable"
-# Configuración de actualización
-upgrade_version = "1.0.0"
-# Idiomas soportados
-languages = ["en-US", "es-ES"]
-
-# Configuración macOS universal binary (x86_64 + aarch64)
-[package.metadata.bundle.macos]
-# Frameworks necesarios (vacío para binarios autónomos)
-frameworks = []
-# Minimum macOS version
-minimum_system_version = "10.15"
-# Categoría para App Store (si aplica)
-app_category = "public.app-category.utilities"
-# Identificadores de firma (configura en CI/CD)
-# signing_identity = "Developer ID Application: Your Name (TEAM_ID)"
-# entitlements = "assets/macos/entitlements.plist"
-# Info.plist personalizado (opcional)
-# info_plist_path = "assets/macos/Info.plist"
-
-# Configuración AppImage (Linux)
-[package.metadata.bundle.appimage]
-# Nombre del ejecutable dentro del AppImage
-executable_name = "rustytranslate"
-# Argumentos de línea de comandos adicionales
-# args = ["--no-sandbox"]
 
 [dependencies]
 # GUI
