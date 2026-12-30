@@ -4,7 +4,7 @@ plugins {
 
 android {
     namespace 'com.rustytranslate.app'
-    compileSdk 34
+    compileSdk 36
 
     defaultConfig {
         applicationId 'com.rustytranslate.app'
@@ -40,5 +40,6 @@ android {
 
 dependencies {
     // Actividad de juegos que carga librustytranslate.so (winit android-game-activity)
-    implementation 'androidx.games:games-activity:2.0.0'
+    implementation 'androidx.games:games-activity:4.4.0'
+    implementation 'androidx.appcompat:appcompat:1.7.1'
 }

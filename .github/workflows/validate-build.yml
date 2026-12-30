@@ -1,76 +1,347 @@
-# Validación de build para la rama de pruebas fix/rustytranslate-build.
-# SOLO compila, prueba y sube artefactos de validación: no publica releases,
-# no crea tags y no modifica la v0.1.2. Permisos mínimos de lectura.
+# Artifact-only validation: never publishes or creates tags.
 name: Validate Build
-
 on:
   push:
-    branches:
-      - fix/rustytranslate-build
+    branches: [fix/rustytranslate-build]
   workflow_dispatch:
-
 permissions:
   contents: read
-
+concurrency:
+  group: rustytranslate-validate-${{ github.ref }}
+  cancel-in-progress: true
 env:
-  # Sin descarga de modelos en build.rs (los modelos son Fase 2+)
   SKIP_MODEL_DOWNLOAD: "1"
   CARGO_TERM_COLOR: always
-
+  CARGO_BUILD_JOBS: "2"
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "8"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
 jobs:
   build-windows:
-    name: Windows x64 (check/test/clippy/build)
-    runs-on: windows-latest
-    timeout-minutes: 45
+    name: Windows x64 (Setup.exe + portable ZIP)
+    runs-on: windows-2025
+    timeout-minutes: 90
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          target: x86_64-pc-windows-msvc
+          targets: x86_64-pc-windows-msvc
           components: clippy
-
-      # Sin instalación manual de sherpa-onnx: sherpa-onnx-sys 1.13.8
-      # (feature `static` por defecto) descarga y enlaza las librerías
-      # nativas de Windows x64 desde su build.rs oficial.
-      - name: Show pinned sherpa-onnx version
-        run: cargo tree --locked -i sherpa-onnx-sys
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         with:
-          key: windows-validate-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: cargo check
-        run: cargo check --locked --no-default-features --features ci
-
-      - name: cargo clippy
-        run: cargo clippy --locked --no-default-features --features ci
-
-      - name: cargo test
-        run: cargo test --locked --no-default-features --features ci
-
-      - name: Build release
-        run: cargo build --locked --release --no-default-features --features ci
-
-      - name: Stage validation artifact
+          key: windows-x64-validation
+      - name: Check Sherpa pin
+        run: cargo tree --locked -i sherpa-onnx-sys --no-default-features --features ci
+      - name: Clippy and tests
+        run: |
+          cargo clippy --locked --release --no-default-features --features ci --all-targets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --release --no-default-features --features ci
+      - name: Build Windows binary
+        run: cargo build --locked --release --no-default-features --features ci --bin rustytranslate
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Package Setup.exe and portable ZIP
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
-          $archive = "rustytranslate-v$version-windows-x64-ci-validation.exe"
-          Copy-Item "target/release/rustytranslate.exe" $archive
-          Get-Item $archive | Format-List Name, Length
-          echo "EXE_ARCHIVE=$archive" >> $env:GITHUB_ENV
-
-      - name: Upload validation artifact
-        uses: actions/upload-artifact@v6
+          $pkg = "RustyTranslate-$version-windows-x64-validation"
+          New-Item -ItemType Directory -Force dist, windows-payload | Out-Null
+          Copy-Item target/release/rustytranslate.exe windows-payload/
+          Copy-Item README.md windows-payload/
+          Get-ChildItem target/release -Filter '*.dll' | Where-Object Name -ne 'rustytranslate.dll' | Copy-Item -Destination windows-payload/
+          'VALIDATION ONLY: translation and OCR backends are not production-ready.' | Set-Content windows-payload/VALIDATION.txt
+          Compress-Archive -Path 'windows-payload/*' -DestinationPath "dist/$pkg-portable.zip" -Force
+          @'
+          #define AppName "RustyTranslate"
+          [Setup]
+          AppId=com.rustytranslate.validation
+          AppName={#AppName} Validation
+          AppVersion={#AppVersion}
+          AppPublisher=ROCANSTUDIO
+          DefaultDirName={localappdata}\Programs\RustyTranslate Validation
+          DefaultGroupName=RustyTranslate Validation
+          PrivilegesRequired=lowest
+          ArchitecturesAllowed=x64compatible
+          ArchitecturesInstallIn64BitMode=x64compatible
+          SetupIconFile=assets\icons\rustytranslate.ico
+          UninstallDisplayIcon={app}\rustytranslate.exe
+          OutputDir=dist
+          Compression=lzma2
+          SolidCompression=yes
+          [Files]
+          Source: "windows-payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+          [Icons]
+          Name: "{group}\RustyTranslate Validation"; Filename: "{app}\rustytranslate.exe"
+          '@ | Set-Content windows-ci.iss -Encoding UTF8
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source }
+          & $iscc "/DAppVersion=$version" "/F$pkg-Setup" windows-ci.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup exit $LASTEXITCODE" }
+          if (-not (Test-Path "dist/$pkg-Setup.exe")) { throw 'Setup.exe missing' }
+          Expand-Archive "dist/$pkg-portable.zip" -DestinationPath "$env:RUNNER_TEMP\rustytranslate-portable" -Force
+          if (-not (Test-Path "$env:RUNNER_TEMP\rustytranslate-portable\rustytranslate.exe")) { throw 'Portable ZIP missing exe' }
+      - name: Smoke install and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem dist/*-Setup.exe | Select-Object -First 1
+          $log = Join-Path $env:RUNNER_TEMP 'rustytranslate-setup.log'
+          $p = Start-Process $setup.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/LOG=""$log""") -PassThru -Wait
+          if ($p.ExitCode -ne 0) { Get-Content $log -Tail 80; throw "Setup failed: $($p.ExitCode)" }
+          $appdir = Join-Path $env:LOCALAPPDATA 'Programs\RustyTranslate Validation'
+          $exe = Join-Path $appdir 'rustytranslate.exe'
+          if (-not (Test-Path $exe)) { throw 'App not installed' }
+          $unins = Join-Path $appdir 'unins000.exe'
+          $u = Start-Process $unins -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -PassThru -Wait
+          if ($u.ExitCode -ne 0) { throw "Uninstall failed: $($u.ExitCode)" }
+          if (Test-Path $exe) { throw 'App still installed' }
+      - uses: actions/upload-artifact@v6
         with:
-          name: windows-x64-ci-validation
-          path: ${{ env.EXE_ARCHIVE }}
+          name: windows-x64-setup-validation
+          path: dist/*-Setup.exe
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-x64-zip-validation
+          path: dist/*-portable.zip
+          if-no-files-found: error
+          retention-days: 14
+  build-linux:
+    name: Linux x64 (DEB + AppImage validation)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config build-essential libgtk-3-dev libssl-dev libdbus-1-dev libasound2-dev libudev-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-shape0-dev libxcb-xfixes0-dev libxi-dev libxrandr-dev libwayland-dev libgl1-mesa-dev libvulkan1 mesa-vulkan-drivers desktop-file-utils dpkg-dev patchelf libfuse2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-x64-validation
+      - name: Validate Rust build
+        run: |
+          cargo tree --locked --no-default-features --features ci -i sherpa-onnx-sys
+          cargo test --locked --release --no-default-features --features ci
+          cargo build --locked --release --no-default-features --features ci --bin rustytranslate
+      - name: Package native DEB
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          mkdir -p dist deb-stage/DEBIAN deb-stage/usr/bin deb-stage/usr/share/applications deb-stage/usr/share/pixmaps
+          install -m755 target/release/rustytranslate deb-stage/usr/bin/rustytranslate
+          install -m644 assets/icons/icon.png deb-stage/usr/share/pixmaps/rustytranslate.png
+          cat > deb-stage/usr/share/applications/rustytranslate.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=RustyTranslate Validation
+          Comment=Build de validacion (no distribucion)
+          Exec=rustytranslate
+          Icon=rustytranslate
+          Terminal=false
+          Categories=Utility;
+          EOF
+          desktop-file-validate deb-stage/usr/share/applications/rustytranslate.desktop
+          mkdir -p debian
+          printf 'Source: rustytranslate\nMaintainer: ROCANSTUDIO <noreply@github.com>\n\nPackage: rustytranslate\nArchitecture: amd64\nDescription: RustyTranslate validation build\n' > debian/control
+          depends=$(dpkg-shlibdeps -O -e deb-stage/usr/bin/rustytranslate | sed -n 's/^shlibs:Depends=//p')
+          test -n "$depends"
+          printf 'Package: rustytranslate\nVersion: %s\nArchitecture: amd64\nMaintainer: ROCANSTUDIO <noreply@github.com>\nSection: utils\nPriority: optional\nDepends: %s\nRecommends: libvulkan1, mesa-vulkan-drivers, xdg-desktop-portal\nDescription: RustyTranslate validation build; OCR and translation not production-ready\n' "$version" "$depends" > deb-stage/DEBIAN/control
+          dpkg-deb --root-owner-group --build deb-stage "dist/rustytranslate-v${version}-linux-x64-validation.deb"
+          dpkg-deb --info "dist/rustytranslate-v${version}-linux-x64-validation.deb"
+          dpkg-deb --contents "dist/rustytranslate-v${version}-linux-x64-validation.deb"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux-x64-deb-validation
+          path: dist/*.deb
+          if-no-files-found: error
+          retention-days: 14
+      - name: Package native AppImage
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          LDAI_NO_APPSTREAM: '1'
+        run: |
+          set -euo pipefail
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          curl --fail --location --retry 3 -o linuxdeploy-x86_64.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage
+          echo 'c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d  linuxdeploy-x86_64.AppImage' | sha256sum -c -
+          chmod +x linuxdeploy-x86_64.AppImage
+          export LDAI_OUTPUT="rustytranslate-v${version}-linux-x64-validation.AppImage"
+          ./linuxdeploy-x86_64.AppImage --appdir RustyTranslate.AppDir --executable target/release/rustytranslate --desktop-file deb-stage/usr/share/applications/rustytranslate.desktop --icon-file deb-stage/usr/share/pixmaps/rustytranslate.png --output appimage
+          test -s "$LDAI_OUTPUT"
+          mv "$LDAI_OUTPUT" dist/
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/dist/$LDAI_OUTPUT" --appimage-extract >/dev/null && test -x squashfs-root/AppRun && test -x squashfs-root/usr/bin/rustytranslate)
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux-x64-appimage-validation
+          path: dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 14
+  build-macos:
+    name: macOS ${{ matrix.arch }} (DMG validation)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: x64
+            macho: x86_64
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            arch: arm64
+            macho: arm64
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-${{ matrix.arch }}-validate
+      - name: Native runner and Sherpa pin
+        run: |
+          test "$(uname -m)" = "${{ matrix.macho }}"
+          cargo tree --locked --no-default-features --features ci --target ${{ matrix.target }} -i sherpa-onnx-sys
+      - name: Unit tests
+        run: cargo test --locked --release --no-default-features --features ci --target ${{ matrix.target }}
+      - name: Build native executable
+        run: cargo build --locked --release --no-default-features --features ci --target ${{ matrix.target }} --bin rustytranslate
+      - name: Make and verify app bundle and disk image
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n1)
+          test -n "$version"
+          stage="$RUNNER_TEMP/rustytranslate-dmg"
+          app="$stage/RustyTranslate.app"
+          binary="$app/Contents/MacOS/rustytranslate"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist
+          install -m 755 target/${{ matrix.target }}/release/rustytranslate "$binary"
+          install -m 644 assets/icons/rustytranslate.icns "$app/Contents/Resources/rustytranslate.icns"
+          test "$(lipo -archs "$binary")" = "${{ matrix.macho }}"
+          otool -L "$binary"
+          if otool -L "$binary" | tail -n +2 | awk '{print $1}' | grep -vE '^(/System/Library/|/usr/lib/)'; then
+            echo 'Unexpected non-system dependency; bundle it first.' >&2
+            exit 1
+          fi
+          min_os=$(vtool -show-build "$binary" | awk '/^[[:space:]]*minos / {print $2; exit} /^[[:space:]]*version / {print $2; exit}')
+          min_os=${min_os:-15.0}
+          plutil -create xml1 "$app/Contents/Info.plist"
+          plutil -insert CFBundleDevelopmentRegion -string es "$app/Contents/Info.plist"
+          plutil -insert CFBundleName -string RustyTranslate "$app/Contents/Info.plist"
+          plutil -insert CFBundleDisplayName -string "RustyTranslate Validation" "$app/Contents/Info.plist"
+          plutil -insert CFBundleIdentifier -string com.rustytranslate.validation "$app/Contents/Info.plist"
+          plutil -insert CFBundleExecutable -string rustytranslate "$app/Contents/Info.plist"
+          plutil -insert CFBundlePackageType -string APPL "$app/Contents/Info.plist"
+          plutil -insert CFBundleVersion -string "$version" "$app/Contents/Info.plist"
+          plutil -insert CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+          plutil -insert CFBundleIconFile -string rustytranslate.icns "$app/Contents/Info.plist"
+          plutil -insert LSMinimumSystemVersion -string "$min_os" "$app/Contents/Info.plist"
+          plutil -insert LSApplicationCategoryType -string public.app-category.utilities "$app/Contents/Info.plist"
+          plutil -insert NSHighResolutionCapable -bool YES "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --force --sign - "$app"
+          codesign --verify --strict --verbose=2 "$app"
+          ln -s /Applications "$stage/Applications"
+          dmg="dist/rustytranslate-v${version}-macos-${{ matrix.arch }}-validation.dmg"
+          hdiutil create -volname RustyTranslate -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
+          hdiutil verify "$dmg"
+          test -s "$dmg"
+          shasum -a 256 "$dmg" > "$dmg.sha256"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: macos-${{ matrix.arch }}-dmg-validation
+          path: |
+            dist/*.dmg
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+  build-android:
+    name: Android ARM64 (APK validation)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_NDK_PLATFORM: '26'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0 ndk;26.3.11579264'
+      - name: Pin Android NDK
+        run: |
+          test -f "$ANDROID_SDK_ROOT/ndk/26.3.11579264/source.properties"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/26.3.11579264" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android-arm64-validation-${{ hashFiles('Cargo.lock') }}
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Cross-compile ARM64 Rust library
+        run: |
+          cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --locked --release --no-default-features --features android --lib
+          SO=android/app/src/main/jniLibs/arm64-v8a/librustytranslate.so
+          test -s "$SO"
+          readelf -h "$SO" | grep 'Machine:.*AArch64'
+          readelf --dyn-syms --wide "$SO" | grep ' android_main$'
+          readelf -d "$SO"
+          if readelf -d "$SO" | grep 'libc++_shared.so'; then
+            cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$(dirname "$SO")/"
+          fi
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.11.1'
+      - name: Assemble signed debug APK
+        working-directory: android
+        run: gradle --no-daemon assembleDebug
+      - name: Verify APK signature, package and native binary
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          TOOLS="$ANDROID_SDK_ROOT/build-tools/35.0.0"
+          test -s "$APK"
+          "$TOOLS/apksigner" verify --verbose --print-certs "$APK"
+          "$TOOLS/aapt" dump badging "$APK" > apk-badging.txt
+          cat apk-badging.txt
+          grep "package: name='com.rustytranslate.app'" apk-badging.txt
+          grep "native-code: 'arm64-v8a'" apk-badging.txt
+          grep "launchable-activity: name='com.google.androidgamesdk.GameActivity'" apk-badging.txt
+          unzip -t "$APK"
+          unzip -p "$APK" lib/arm64-v8a/librustytranslate.so > "$RUNNER_TEMP/rustytranslate-apk.so"
+          readelf -h "$RUNNER_TEMP/rustytranslate-apk.so" | grep 'Machine:.*AArch64'
+          VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
+          test -n "$VERSION"
+          mkdir -p dist/android
+          cp "$APK" "dist/android/rustytranslate-v${VERSION}-android-arm64-debug-validation.apk"
+          echo 'Validation only: debug-signed; OCR and translation not production-ready; no device runtime tested.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: android-arm64-apk-validation
+          path: dist/android/*.apk
           if-no-files-found: error
           retention-days: 14
