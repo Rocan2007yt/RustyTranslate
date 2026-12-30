@@ -45,7 +45,9 @@ ort = { version = "2.0.0-rc.15", features = ["load-dynamic"], optional = true }
 tokenizers = { version = "0.20", optional = true }
 
 # OCR
-sherpa-onnx = { version = "1.13", optional = true }
+# Pin exacto: el build.rs de sherpa-onnx-sys 1.13.8 descarga las librerías
+# nativas prebuilt de la plataforma; fijar versión para builds reproducibles.
+sherpa-onnx = { version = "=1.13.8", optional = true }
 
 # Detección de idioma
 lingua = { version = "1.8", features = ["bokmal"] }

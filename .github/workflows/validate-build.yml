@@ -1,0 +1,76 @@
+# Validación de build para la rama de pruebas fix/rustytranslate-build.
+# SOLO compila, prueba y sube artefactos de validación: no publica releases,
+# no crea tags y no modifica la v0.1.2. Permisos mínimos de lectura.
+name: Validate Build
+
+on:
+  push:
+    branches:
+      - fix/rustytranslate-build
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Sin descarga de modelos en build.rs (los modelos son Fase 2+)
+  SKIP_MODEL_DOWNLOAD: "1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    name: Windows x64 (check/test/clippy/build)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          target: x86_64-pc-windows-msvc
+          components: clippy
+
+      # Sin instalación manual de sherpa-onnx: sherpa-onnx-sys 1.13.8
+      # (feature `static` por defecto) descarga y enlaza las librerías
+      # nativas de Windows x64 desde su build.rs oficial.
+      - name: Show pinned sherpa-onnx version
+        run: cargo tree --locked -i sherpa-onnx-sys
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-validate-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: cargo check
+        run: cargo check --locked --no-default-features --features ci
+
+      - name: cargo clippy
+        run: cargo clippy --locked --no-default-features --features ci
+
+      - name: cargo test
+        run: cargo test --locked --no-default-features --features ci
+
+      - name: Build release
+        run: cargo build --locked --release --no-default-features --features ci
+
+      - name: Stage validation artifact
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          $archive = "rustytranslate-v$version-windows-x64-ci-validation.exe"
+          Copy-Item "target/release/rustytranslate.exe" $archive
+          Get-Item $archive | Format-List Name, Length
+          echo "EXE_ARCHIVE=$archive" >> $env:GITHUB_ENV
+
+      - name: Upload validation artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-x64-ci-validation
+          path: ${{ env.EXE_ARCHIVE }}
+          if-no-files-found: error
+          retention-days: 14

@@ -127,37 +127,38 @@ impl Translator {
                 model_manager.clone(),
                 settings.clone(),
             )),
-            TranslationEngine::Auto => {
-                // Priority: argos-translate (if models ready) -> opus-onnx -> mock
-                // Use a single expression that covers all feature combinations
-                #[cfg(feature = "argos-translate")]
-                if model_manager.is_translation_ready() {
-                    Box::new(argos::ArgosBackend::new(
-                        model_manager.clone(),
-                        settings.clone(),
-                    ))
-                } else {
-                    #[cfg(feature = "opus-onnx")]
-                    {
-                        Box::new(opus_onnx::OpusOnnxBackend::new(
-                            model_manager.clone(),
-                            settings.clone(),
-                        ))
-                    }
-                    #[cfg(all(not(feature = "opus-onnx"), feature = "argos-translate"))]
-                    {
-                        Box::new(argos::ArgosBackend::new(
-                            model_manager.clone(),
-                            settings.clone(),
-                        ))
-                    }
-                    #[cfg(all(not(feature = "argos-translate"), not(feature = "opus-onnx")))]
-                    {
-                        Box::new(mock_backend::MockBackend)
-                    }
-                }
-            }
+            TranslationEngine::Auto => Self::auto_backend(model_manager, settings),
         }
+    }
+
+    #[allow(unreachable_code, unused_variables)]
+    fn auto_backend(
+        model_manager: Arc<ModelManager>,
+        settings: &TranslationSettings,
+    ) -> Box<dyn TranslationBackend> {
+        // Priority: argos-translate (if models ready) -> opus-onnx -> argos -> mock.
+        // Cada combinación de features retorna antes del `unreachable!()`
+        // final (los bloques cfg anteriores cubren todos los casos).
+        #[cfg(feature = "argos-translate")]
+        if model_manager.is_translation_ready() {
+            return Box::new(argos::ArgosBackend::new(
+                model_manager.clone(),
+                settings.clone(),
+            ));
+        }
+        #[cfg(feature = "opus-onnx")]
+        return Box::new(opus_onnx::OpusOnnxBackend::new(
+            model_manager.clone(),
+            settings.clone(),
+        ));
+        #[cfg(all(not(feature = "opus-onnx"), feature = "argos-translate"))]
+        return Box::new(argos::ArgosBackend::new(
+            model_manager.clone(),
+            settings.clone(),
+        ));
+        #[cfg(all(not(feature = "argos-translate"), not(feature = "opus-onnx")))]
+        return Box::new(mock_backend::MockBackend);
+        unreachable!()
     }
 
     pub fn translate(&self, text: &str, from: Language, to: Language) -> Result<String> {
