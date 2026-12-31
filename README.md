@@ -6,79 +6,64 @@
 
 # RustyTranslate 🌐
 
-Traductor nativo offline con OCR integrado, construido en Rust con egui, sherpa-onnx y argos-translate. Para Windows, macOS, Linux y Android.
+Traductor nativo offline con OCR integrado, construido en Rust con egui, Marian OPUS-MT, PaddleOCR y ONNX Runtime. Para Windows, macOS, Linux y Android.
 
-![Rust](https://img.shields.io/badge/rust-1.75+-orange.svg)
 ![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-lightgrey.svg)
 
 ## Características
 
-- 🌐 **Traducción 100% offline** - Sin conexión a internet requerida
-- 📷 **OCR integrado** - Extraer texto de imágenes (PP-OCRv4 via sherpa-onnx)
-- 🔒 **Privacidad total** - Tus datos nunca salen de tu dispositivo
-- ⚡ **Rápido y nativo** - Interfaz nativa con egui, single binary
-- 🌍 **50+ idiomas** - Soporte para pares de idiomas principales
-- 📋 **Portapapeles** - Traducir/OCR directo desde portapapeles
-- ⌨️ **Atajos globales** - Ctrl+Shift+T para traducir portapapeles
-- 📜 **Historial** - Historial persistente con exportación JSON/CSV
-- 🎨 **Temas** - Claro, oscuro y automático
-
-## Capturas de pantalla
-
-*Próximamente...*
+- **Traducción local:** instala una vez los modelos de idioma que necesites; después no requiere conexión para traducir.
+- **OCR local:** detección PP-OCRv4, reconocimiento latino PP-OCRv5 (incluido el español) o chino PP-OCRv4.
+- **Privacidad:** el texto, las imágenes y el historial permanecen en el dispositivo. Solo se conecta a Hugging Face cuando el usuario selecciona la descarga de un modelo público.
+- **Modelos verificados:** catálogo con revisiones fijas, tamaño y SHA-256 de cada archivo. No todos los idiomas tienen modelos en ambas direcciones; las traducciones pueden contener errores.
+- **Portapapeles y archivos:** escritura/pegado de texto, selección de imágenes; en escritorio también arrastrar/soltar y pegar imágenes.
+- **Historial local:** búsqueda, detalle y copia, exportación JSON/CSV en escritorio.
+- **Interfaz:** claro, oscuro y automático, editores adaptados a pantallas estrechas.
 
 ## Instalación
 
-### Descargar binarios
-Ve a [Releases](https://github.com/Rocan2007yt/RustyTranslate/releases) para descargar el instalador para tu plataforma:
-- Windows: `.exe` (portable, sin instalar)
-- macOS: `.dmg`
-- Linux: `.deb` / `.AppImage`
-- Android: `.apk` (arm64, instalable por sideload)
+Ve a [Releases](https://github.com/Rocan2007yt/RustyTranslate/releases) y consulta la versión que se publicó para tu plataforma. La rama de validación **no publica releases automáticamente**.
 
-### Compilar desde fuente
+Formatos objetivo: Windows Setup.exe y ZIP portable; Linux DEB y AppImage x64; macOS DMG Intel y Apple Silicon; Android ARM64 APK. Los artefactos de validación de Actions son temporales y pueden tener firma de desarrollo; no son los releases oficiales.
 
-```bash
-# Requisitos: Rust 1.75+, Python 3.8+ (para argos-translate)
+### Primer arranque
+
+1. OCR puede funcionar sin conexión porque los modelos de reconocimiento se incluyen en el instalador validado.
+2. Para traducir, abre **Herramientas → Modelos offline**, selecciona el par (p. ej. Español → Inglés), revisa el tamaño y pulsa Descargar. No se descargan modelos automáticamente.
+3. Una vez instalado, desconecta Internet: el traductor realiza inferencia local. Para otros pares instala el directo o ambos modelos vía inglés. Si no existen, verás un mensaje de modelo faltante.
+4. Selecciona la pestaña OCR para abrir una imagen. En Configuración puedes elegir reconocimiento latino o chino. El OCR latino no incluye el signo invertido ¡ en su alfabeto; no se garantiza una transcripción exacta de imágenes difíciles.
+
+### Compilar desde fuente (Linux x64)
+
+~~~bash
 git clone https://github.com/Rocan2007yt/RustyTranslate
-cd traductor-rust
-cargo build --release
-```
+cd RustyTranslate
+python3 scripts/fetch_ort_runtime.py linux-x64 ort-runtime
+python3 scripts/fetch_latin_ocr.py latin-ocr
+export ORT_DYLIB_PATH="$PWD/ort-runtime/libonnxruntime.so"
+export RUSTYTRANSLATE_LATIN_MODEL_DIR="$PWD/latin-ocr"
+cargo build --locked --release --no-default-features --features ci
+cargo run --locked --release --no-default-features --features ci
+~~~
 
-El binario estará en `target/release/rustytranslate` (o `rustytranslate.exe` en Windows). La app se muestra como **RustyTranslate** en todas las plataformas.
+Para Windows/macOS usa el script con windows-x64, macos-x64 o macos-arm64 y la biblioteca correspondiente. Los scripts verifican hashes exactos de los modelos y runtime. El compilador no descarga modelos por sí mismo. La ruta RUSTYTRANSLATE_LATIN_MODEL_DIR incorpora las pesas al ejecutable; una compilación de desarrollo sin ellas debe elegir modo chino.
 
-Para el instalador/bundle de tu plataforma (requiere `cargo-bundle`):
+Para Android, ver [android/README.md](android/README.md). Para generar los paquetes nativos reproducibles, consulta el workflow de validación.
 
-```bash
-# Pin 0.7.0: las versiones nuevas rompen el MSI (bug en la tabla Icon)
-cargo install cargo-bundle --version 0.7.0
-cargo bundle --release
-```
+### Uso y atajos
 
-Para el APK de Android, ver [`android/README.md`](android/README.md).
+Escribe o pega texto. Si el idioma de origen es automático se detecta localmente; en textos muy cortos puede ser necesario seleccionarlo manualmente. El resultado actual aparece después de una breve espera; una respuesta vieja no sustituye una edición nueva.
 
-## Uso
+| Atajo de escritorio (si el sistema permite registrarlo) | Acción |
+|---|---|
+| Ctrl+Shift+T | Traducir texto del portapapeles |
+| Ctrl+Shift+O | Abrir imagen del portapapeles para OCR |
+| Ctrl+Shift+S | Ayuda para capturar pantalla con las herramientas del sistema |
+| Ctrl+Shift+W | Mostrar ventana |
+| Ctrl+Shift+L | Intercambiar idiomas |
 
-### Interfaz gráfica
-Ejecuta la aplicación y usa la interfaz para:
-1. **Traductor**: Escribe o pega texto, selecciona idiomas, traduce
-2. **OCR**: Arrastra una imagen, pega desde portapapeles, o selecciona archivo
-3. **Historial**: Ver traducciones anteriores, buscar, exportar
-
-### Atajos globales (por defecto)
-| Atajo | Acción |
-|-------|--------|
-| `Ctrl+Shift+T` | Traducir portapapeles |
-| `Ctrl+Shift+O` | OCR desde portapapeles |
-| `Ctrl+Shift+S` | Capturar pantalla |
-| `Ctrl+Shift+L` | Intercambiar idiomas |
-
-### Línea de comandos (planeado)
-```bash
-rustytranslate translate "Hola mundo" --from es --to en
-rustytranslate ocr imagen.png --translate --to en
-```
+Los atajos globales pueden no estar disponibles en Wayland o si otra aplicación los ha reservado. En Android se usa el selector de documentos y el portapapeles nativo.
 
 ## Arquitectura
 
@@ -101,99 +86,41 @@ rustytranslate ocr imagen.png --translate --to en
 
 | Componente | Tecnología | Propósito |
 |------------|------------|-----------|
-| GUI | egui + eframe | Interfaz nativa inmediata |
-| Traducción | argos-translate (Python) / OPUS-MT (ONNX) | Traducción offline |
-| OCR | sherpa-onnx PP-OCRv4 | Detección + reconocimiento texto |
-| Idiomas | lingua-rs | Detección idioma offline |
-| Cache | LRU + msgpack | Cache persistente de traducciones |
-| Config | serde + dirs | Configuración persistente cross-platform |
+| GUI | egui + eframe | Interfaz nativa |
+| Traducción | OPUS-MT Marian + ONNX Runtime | Inferencia encoder y decoder local |
+| OCR | PaddleOCR + ONNX Runtime | Detección y reconocimiento de texto |
+| OCR alternativo | Tesseract local (instalación externa; escritorio) | OCR opcional |
+| Idiomas | lingua-rs | Detección del origen offline |
+| Historial | MessagePack | Historial persistente local |
 
-## Modelos soportados
+El código conserva Argos como opción de compilación avanzada en escritorio, no como dependencia de los instaladores nativos de validación.
 
-### Traducción (argos-translate)
-- Español ↔ Inglés, Francés, Alemán, Italiano, Portugués
-- Inglés ↔ Francés, Alemán, Chino
-- Más pares disponibles para descarga
+### Modelos, licencias y configuración
 
-### OCR (PP-OCRv4)
-- Detección: PP-OCRv4_det (2.5 MB)
-- Reconocimiento: PP-OCRv4_rec (8 MB)
-- Diccionario: 80+ idiomas
+El catálogo exacto de pares se encuentra en [models/opus-catalog.json](models/opus-catalog.json). El backend puede usar inglés como idioma intermedio si ambas direcciones están instaladas. La longitud máxima por consulta depende del modelo; si se supera, divide el texto. El decoder utiliza generación greedy acotada.
 
-## Configuración
+La configuración y los modelos se guardan en la carpeta de datos de cada sistema; la ventana Modelos offline muestra la ruta real. Android usa almacenamiento privado de la aplicación. La variable RUSTYTRANSLATE_MODELS_DIR permite especificar un directorio de modelos local para pruebas o desarrollo.
 
-La configuración se guarda en los directorios estándar de `RustyTranslate` (vía `ProjectDirs`):
+Los modelos y runtime mantienen las licencias y la atribución de sus autores: [procedencia y licencias](assets/licenses/MODELS.md).
 
-- Windows: `%APPDATA%\com\rustytranslate\RustyTranslate\config\settings.json`
-- macOS: `~/Library/Application Support/com.rustytranslate.RustyTranslate/config/settings.json`
-- Linux: `~/.config/rustytranslate/RustyTranslate/config/settings.json`
+### Pruebas
 
-> **Migración:** si vienes de la versión llamada «Traductor Rust», tus ajustes, historial y modelos se migran automáticamente desde `TraductorRust` en el primer arranque.
+~~~bash
+python3 scripts/fetch_test_model.py test-models --pair es-en
+export RUSTYTRANSLATE_TEST_TRANSLATION_MODELS="$PWD/test-models"
+cargo test --locked --release --no-default-features --features ci
+cargo fmt --all -- --check
+~~~
 
-Los modelos se descargan automáticamente en los directorios de datos de la app.
-
-## Desarrollo
-
-### Estructura del proyecto
-```
-rustytranslate/
-├── src/
-│   ├── main.rs              # Entry point
-│   ├── app.rs               # App state + eframe loop
-│   ├── translation/         # Motores de traducción
-│   │   ├── mod.rs           # Translator + cache
-│   │   ├── argos.rs         # argos-translate backend
-│   │   ├── opus_onnx.rs     # OPUS-MT ONNX backend
-│   │   └── cache.rs         # Cache LRU persistente
-│   ├── ocr/                 # OCR engines
-│   │   ├── mod.rs           # Trait OcrEngine
-│   │   ├── sherpa.rs        # sherpa-onnx PP-OCRv4
-│   │   └── preprocess.rs    # Preprocesamiento imagen
-│   ├── lang/                # Detección idiomas
-│   ├── settings/            # Configuración + modelos
-│   ├── ui/                  # Paneles UI
-│   └── utils/               # Utilidades
-├── assets/
-│   ├── models/              # Modelos (gitignored)
-│   └── icons/
-├── build.rs                 # Descarga modelos en build
-└── Cargo.toml
-```
-
-### Comandos útiles
-```bash
-# Desarrollo con hot reload
-cargo watch -x run
-
-# Tests
-cargo test
-
-# Linting
-cargo clippy --all-targets --all-features
-
-# Formateo
-cargo fmt --all
-
-# Build release optimizado
-cargo build --release
-
-# Generar instaladores (requiere cargo-bundle)
-cargo bundle --release
-```
+La validación incluye detección de bloqueos en el primer frame, OCR de imágenes distintas y texto español con diacríticos, traducción real de dos entradas diferentes, errores de modelo faltante, Unicode y persistencia. El APK requiere prueba adicional en un equipo Android; un APK compilado y firmado para depuración no prueba su funcionamiento en un teléfono. Tampoco una compilación exitosa por sí sola demuestra instalación y arranque en todos los entornos limpios.
 
 ## Roadmap
 
-- [x] Core: Traducción offline + OCR + GUI
-- [x] Cache persistente de traducciones
-- [x] Historial con exportación
-- [x] Atajos globales
-- [x] Marca e icono RustyTranslate en Windows, macOS, Linux y Android (`.exe`/`.dmg`/`.deb`/`.apk`)
-- [ ] TTS (Text-to-Speech) integrado
-- [ ] Reconocimiento de voz (STT)
-- [ ] Plugin para navegadores
-- [ ] Sincronización de historial (opcional, encrypted)
-- [ ] Más pares de idiomas OPUS-MT
-- [ ] Detección de orientación automática en OCR
+- Mejorar OCR de orientación y escritura no latina.
+- Añadir más modelos verificados en ambas direcciones.
+- Traducción por voz y TTS offline.
+- Integración de captura directa opcional.
+- Pruebas de instalación y ejecución por plataforma.
 
 ## Contribuir
 
@@ -210,8 +137,8 @@ Licenciado bajo MIT OR Apache-2.0 a tu elección.
 ## Agradecimientos
 
 - [egui](https://github.com/emilk/egui) - GUI inmediata en Rust
-- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) - OCR y ASR offline
-- [argos-translate](https://github.com/argosopentech/argos-translate) - Traducción offline
+- [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) - Modelos de OCR
+- [Helsinki-NLP OPUS-MT](https://huggingface.co/Helsinki-NLP) y [Xenova](https://huggingface.co/Xenova) - Modelos de traducción
 - [lingua-rs](https://github.com/pemistahl/lingua-rs) - Detección de idioma
 - [ONNX Runtime](https://onnxruntime.ai/) - Inferencia ONNX
 

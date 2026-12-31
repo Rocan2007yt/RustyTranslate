@@ -1,36 +1,7 @@
 # RustyTranslate para Android
 
-APK construido con Gradle + la librería Rust (`librustytranslate.so`,
-cdylib con entrypoint `android_main` vía GameActivity/winit).
+El APK ARM64 utiliza GameActivity y los mismos modelos locales que escritorio. Se accede a imágenes mediante el selector de documentos y texto mediante el portapapeles nativo, siempre por una acción del usuario. La aplicación conserva los ajustes y modelos en su almacenamiento privado; el APK no tiene acceso general a todos los archivos del teléfono.
 
-## Compilar el APK
+Para compilación reproducible, consulta .github/workflows/validate-build.yml, que prepara NDK 26.3.11579264, cargo-ndk 4.1.2, Java 17 y Gradle 8.11.1, verifica el runtime ONNX Runtime ARM64 y el modelo latino mediante SHA-256, compila la biblioteca Rust y crea el APK de validación.
 
-Requisitos: JDK 17, Android SDK (API 34) + NDK 26, Rust con el target
-`aarch64-linux-android` y `cargo-ndk`:
-
-```bash
-rustup target add aarch64-linux-android
-cargo install cargo-ndk
-
-# 1. Compilar la librería Rust (sin pyo3/hotkeys: backends mock en Android)
-cargo ndk -t arm64-v8a build --release --no-default-features --features android --lib
-
-# 2. Copiar la .so a jniLibs
-mkdir -p android/app/src/main/jniLibs/arm64-v8a
-cp target/aarch64-linux-android/release/librustytranslate.so \
-   android/app/src/main/jniLibs/arm64-v8a/
-
-# 3. Empaquetar el APK (firmado con la clave debug: instalable por sideload)
-cd android && gradle assembleDebug
-# -> app/build/outputs/apk/debug/app-debug.apk
-```
-
-En CI (`.github/workflows/build.yml`, job `build-android`) se hace
-exactamente esto y el APK se publica en las releases como
-`rustytranslate-vX.Y.Z-android-arm64.apk`.
-
-## Notas
-
-- Los iconos de `res/` se regeneran con `python scripts/generate_icons.py`.
-- La versión Android usa los backends mock de traducción/OCR (sin conexión):
-  argos-translate (Python) y los atajos globales no existen en Android.
+La aplicación solo requiere acceso de red para la descarga manual de modelos de idioma. OCR y traducciones con modelos instalados se ejecutan sin red. Los APK de validación son debug-signed; no son firmas de distribución. Debe realizarse la prueba real en un dispositivo ARM64 antes de declarar compatibilidad.

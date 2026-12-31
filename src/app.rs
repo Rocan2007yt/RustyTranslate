@@ -40,6 +40,7 @@ impl AppState {
             let changed = settings.translation.source_lang != source
                 || settings.translation.target_lang != target;
             settings.translation.source_lang = source;
+            settings.translation.auto_detect = source == Language::Auto;
             settings.translation.target_lang = target;
             changed
         };
@@ -87,14 +88,22 @@ pub struct TraductorApp {
     settings_panel: SettingsPanel,
     history_panel: HistoryPanel,
     models_panel: ModelsPanel,
+    #[cfg(feature = "global-hotkeys")]
+    hotkeys: Option<(
+        crate::utils::shortcuts::HotkeyManager,
+        std::sync::mpsc::Receiver<crate::utils::shortcuts::HotkeyAction>,
+    )>,
 }
 
 impl TraductorApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
-        Self::from_settings(
+        let mut app = Self::from_settings(
             AppSettings::load().unwrap_or_default(),
             Self::load_history(),
-        )
+        );
+        #[cfg(feature = "global-hotkeys")]
+        app.setup_hotkeys();
+        app
     }
 
     fn from_settings(settings: AppSettings, records: Vec<TranslationRecord>) -> Self {
@@ -151,6 +160,8 @@ impl TraductorApp {
             settings_panel,
             history_panel,
             models_panel: ModelsPanel::default(),
+            #[cfg(feature = "global-hotkeys")]
+            hotkeys: None,
         }
     }
 
@@ -198,7 +209,9 @@ impl TraductorApp {
 
         let records = self.state.history.read().clone();
         if let Ok(data) = rmp_serde::to_vec(&records) {
-            std::fs::write(&history_path, data).ok();
+            if let Err(e) = crate::utils::atomic_write(&history_path, &data) {
+                tracing::warn!("No se pudo guardar el historial: {e}");
+            }
         }
     }
 
@@ -228,15 +241,123 @@ impl TraductorApp {
 }
 
 impl TraductorApp {
+    #[cfg(feature = "global-hotkeys")]
+    fn setup_hotkeys(&mut self) {
+        use crate::utils::shortcuts::{parse_hotkey, HotkeyAction, HotkeyManager};
+        self.hotkeys = None;
+        let settings = self.state.settings.read().hotkeys.clone();
+        if !settings.enabled {
+            return;
+        }
+        let manager = match HotkeyManager::new() {
+            Ok(manager) => manager,
+            Err(e) => {
+                self.toast_info(&format!(
+                    "Atajos globales no disponibles en este entorno: {e}"
+                ));
+                return;
+            }
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        for (action, shortcut) in [
+            (
+                HotkeyAction::TranslateClipboard,
+                settings.translate_clipboard,
+            ),
+            (HotkeyAction::OcrClipboard, settings.ocr_clipboard),
+            (HotkeyAction::CaptureScreen, settings.capture_screen),
+            (HotkeyAction::ToggleWindow, settings.toggle_window),
+            (HotkeyAction::SwapLanguages, settings.swap_languages),
+        ] {
+            let Some((modifiers, key)) = parse_hotkey(&shortcut) else {
+                self.toast_info(&format!("Atajo inválido: {shortcut}"));
+                continue;
+            };
+            let tx = tx.clone();
+            if let Err(e) = manager.register(action, modifiers, key, move || {
+                let _ = tx.send(action);
+            }) {
+                self.toast_info(&format!("Atajo no registrado ({shortcut}): {e}"));
+            }
+        }
+        self.hotkeys = Some((manager, rx));
+    }
+
+    #[cfg(feature = "global-hotkeys")]
+    fn process_hotkeys(&mut self, ctx: &Context) {
+        use crate::utils::shortcuts::HotkeyAction;
+        let actions = if let Some((manager, rx)) = &self.hotkeys {
+            manager.process_events();
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+            rx.try_iter().collect::<Vec<_>>()
+        } else {
+            vec![]
+        };
+        for action in actions {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            match action {
+                HotkeyAction::TranslateClipboard => self.translate_clipboard(ctx),
+                HotkeyAction::OcrClipboard => {
+                    #[cfg(not(target_os = "android"))]
+                    match arboard::Clipboard::new().and_then(|mut c| c.get_image()) {
+                        Ok(data) => {
+                            if let Some(img) = image::RgbaImage::from_raw(
+                                data.width as u32,
+                                data.height as u32,
+                                data.bytes.into_owned(),
+                            ) {
+                                self.ocr_panel.load_image(img);
+                                self.state.ui_state.write().show_ocr = true;
+                            }
+                        }
+                        Err(e) => self.toast_error(&format!("Portapapeles: {e}")),
+                    }
+                }
+                HotkeyAction::CaptureScreen => self.capture_screen(),
+                HotkeyAction::SwapLanguages => self.swap_languages(),
+                HotkeyAction::ToggleWindow => {}
+            }
+        }
+    }
+
     fn render(&mut self, ctx: &Context) {
         let _dt = self.last_frame_time.elapsed().as_secs_f32();
         self.last_frame_time = Instant::now();
+        #[cfg(feature = "global-hotkeys")]
+        self.process_hotkeys(ctx);
 
+        #[cfg(target_os = "android")]
+        for event in crate::android_bridge::poll(ctx) {
+            match event {
+                crate::android_bridge::BridgeEvent::Clipboard(text) if !text.trim().is_empty() => {
+                    self.translator_panel.set_text(text, SourceType::Clipboard);
+                    self.state.ui_state.write().show_translator = true;
+                }
+                crate::android_bridge::BridgeEvent::Clipboard(_) => {
+                    self.toast_info("El portapapeles no contiene texto.")
+                }
+                crate::android_bridge::BridgeEvent::Image(img) => {
+                    self.ocr_panel.load_image(img);
+                    self.state.ui_state.write().show_ocr = true;
+                }
+                crate::android_bridge::BridgeEvent::Error(e) => self.toast_error(&e),
+            }
+        }
         let theme = self.state.settings.read().ui.theme;
         ctx.set_theme(match theme {
             crate::settings::Theme::Light => egui::ThemePreference::Light,
             crate::settings::Theme::Dark => egui::ThemePreference::Dark,
             crate::settings::Theme::System => egui::ThemePreference::System,
+        });
+        let ui_settings = self.state.settings.read().ui.clone();
+        ctx.style_mut(|style| {
+            for text_style in [egui::TextStyle::Body, egui::TextStyle::Button] {
+                if let Some(font) = style.text_styles.get_mut(&text_style) {
+                    font.size = ui_settings.font_size.clamp(10.0, 24.0);
+                }
+            }
+            style.animation_time = if ui_settings.animations { 0.12 } else { 0.0 };
         });
         self.state.toasts.lock().show(ctx);
 
@@ -283,23 +404,26 @@ impl TraductorApp {
                     }
                 });
 
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let trans_ready = self.state.translator.is_ready();
-                    let ocr_ready = self.state.ocr_engine.is_ready();
-                    let (color, text) = if trans_ready && ocr_ready {
-                        (egui::Color32::GREEN, "✅ Modelos listos")
-                    } else if trans_ready || ocr_ready {
-                        (egui::Color32::YELLOW, "⚠️ Modelos parciales")
-                    } else {
-                        (egui::Color32::RED, "❌ Modelos faltantes")
-                    };
-                    ui.colored_label(color, text);
-                });
+                if self.state.settings.read().ui.show_statusbar {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let trans_ready = self.state.translator.is_ready();
+                        let ocr_ready = self.state.ocr_engine.is_ready();
+                        let (color, text) = if trans_ready && ocr_ready {
+                            (egui::Color32::GREEN, "✅ Modelos listos")
+                        } else if trans_ready || ocr_ready {
+                            (egui::Color32::YELLOW, "⚠️ Modelos parciales")
+                        } else {
+                            (egui::Color32::RED, "❌ Modelos faltantes")
+                        };
+                        ui.colored_label(color, text);
+                    });
+                }
             });
         });
 
         // Panel lateral
-        if ctx.screen_rect().width() >= 700.0 {
+        let toolbar = self.state.settings.read().ui.show_toolbar;
+        if toolbar && ctx.screen_rect().width() >= 700.0 {
             egui::SidePanel::left("side_panel")
                 .min_width(200.0)
                 .max_width(280.0)
@@ -370,7 +494,7 @@ impl TraductorApp {
                         self.swap_languages();
                     }
                     if ui.button("📋 Traducir portapapeles").clicked() {
-                        self.translate_clipboard();
+                        self.translate_clipboard(ui.ctx());
                     }
                     if ui.button("📷 Capturar pantalla").clicked() {
                         self.capture_screen();
@@ -449,22 +573,28 @@ impl TraductorApp {
                 state.show_about = about;
             }
             if open_image {
-                self.handle_image_open_dialog();
+                self.handle_image_open_dialog(ui.ctx());
             }
         });
 
         // Guardar configuración si cambió
-        let (settings_changed, needs_repaint, engines_changed) = {
+        let (settings_changed, needs_repaint, engines_changed, history_changed) = {
             let mut state = self.state.ui_state.write();
             (
                 std::mem::take(&mut state.settings_changed),
                 std::mem::take(&mut state.needs_repaint),
                 std::mem::take(&mut state.engines_changed),
+                std::mem::take(&mut state.history_changed),
             )
         };
+        if history_changed {
+            self.save_history();
+        }
         if engines_changed {
             self.state.ocr_engine = OcrFactory::create(self.state.settings.read().ocr.clone());
             self.translator_panel.retry();
+            #[cfg(feature = "global-hotkeys")]
+            self.setup_hotkeys();
             ctx.request_repaint();
         }
         if settings_changed {
@@ -496,7 +626,12 @@ impl eframe::App for TraductorApp {
     }
 
     fn auto_save_interval(&self) -> std::time::Duration {
-        std::time::Duration::from_secs(30)
+        self.state
+            .settings
+            .read()
+            .advanced
+            .auto_save_interval
+            .max(std::time::Duration::from_secs(5))
     }
 }
 
@@ -540,12 +675,14 @@ impl TraductorApp {
     }
 
     #[cfg(target_os = "android")]
-    fn translate_clipboard(&mut self) {
-        self.toast_info("Pega el texto usando el menú del teclado de Android.");
+    fn translate_clipboard(&mut self, ctx: &egui::Context) {
+        if let Err(e) = crate::android_bridge::read_clipboard(ctx) {
+            self.toast_error(&e.to_string());
+        }
     }
 
     #[cfg(not(target_os = "android"))]
-    fn translate_clipboard(&mut self) {
+    fn translate_clipboard(&mut self, _ctx: &egui::Context) {
         match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
             Ok(text) if !text.trim().is_empty() => {
                 self.translator_panel.set_text(text, SourceType::Clipboard);
@@ -557,16 +694,18 @@ impl TraductorApp {
     }
 
     fn capture_screen(&self) {
-        self.toast_info("Captura de pantalla: usar Win+Shift+S (Windows) o Cmd+Shift+4 (Mac)");
+        self.toast_info("Usa la captura de tu sistema (Win+Shift+S, Cmd+Shift+4 o Impr Pant); pega la imagen en OCR o abre el archivo guardado.");
     }
 
     #[cfg(target_os = "android")]
-    fn handle_image_open_dialog(&mut self) {
-        self.toast_info("Abrir imágenes no está disponible en Android en esta versión");
+    fn handle_image_open_dialog(&mut self, ctx: &egui::Context) {
+        if let Err(e) = crate::android_bridge::pick_image(ctx) {
+            self.toast_error(&e.to_string());
+        }
     }
 
     #[cfg(not(target_os = "android"))]
-    fn handle_image_open_dialog(&mut self) {
+    fn handle_image_open_dialog(&mut self, _ctx: &egui::Context) {
         if let Some(path) = rfd::FileDialog::new()
             .add_filter(
                 "Imágenes",
@@ -574,9 +713,9 @@ impl TraductorApp {
             )
             .pick_file()
         {
-            match image::open(&path) {
+            match crate::utils::image::load_image(&path) {
                 Ok(img) => {
-                    self.ocr_panel.load_image(img.to_rgba8());
+                    self.ocr_panel.load_image(img);
                     self.state.ui_state.write().show_ocr = true;
                 }
                 Err(e) => self.toast_error(&format!("No se pudo abrir la imagen: {e}")),

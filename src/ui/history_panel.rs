@@ -6,12 +6,18 @@ use egui_extras::{Column, TableBuilder};
 
 pub struct HistoryPanel {
     filter_text: String,
+    selected: Option<uuid::Uuid>,
+    clear_confirmation: bool,
+    status: Option<String>,
 }
 
 impl HistoryPanel {
     pub fn new() -> Self {
         Self {
             filter_text: String::new(),
+            selected: None,
+            clear_confirmation: false,
+            status: None,
         }
     }
 
@@ -31,10 +37,36 @@ impl HistoryPanel {
             let count = state.history.read().len();
             ui.label(format!("📊 {} traducciones", count));
             if ui.button("🗑️ Limpiar").clicked() {
-                state.history.write().clear();
+                self.clear_confirmation = true;
+            }
+            #[cfg(not(target_os = "android"))]
+            if ui.button("Exportar JSON").clicked() {
+                self.status = Some(export_history(state, false));
+            }
+            #[cfg(not(target_os = "android"))]
+            if ui.button("Exportar CSV").clicked() {
+                self.status = Some(export_history(state, true));
             }
         });
         ui.separator();
+
+        if self.clear_confirmation {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("¿Eliminar todo el historial local?");
+                if ui.button("Confirmar").clicked() {
+                    state.history.write().clear();
+                    state.ui_state.write().history_changed = true;
+                    self.selected = None;
+                    self.clear_confirmation = false;
+                }
+                if ui.button("Cancelar").clicked() {
+                    self.clear_confirmation = false;
+                }
+            });
+        }
+        if let Some(status) = &self.status {
+            ui.small(status);
+        }
 
         // Tabla
         let history = state.history.read();
@@ -63,51 +95,75 @@ impl HistoryPanel {
             return;
         }
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            TableBuilder::new(ui)
-                .striped(true)
-                .column(Column::auto().at_least(40.0))
-                .column(Column::auto().at_least(80.0))
-                .column(Column::auto().at_least(100.0))
-                .column(Column::remainder().at_least(200.0))
-                .header(24.0, |mut header| {
-                    header.col(|ui| {
-                        ui.strong("#");
-                    });
-                    header.col(|ui| {
-                        ui.strong("Hora");
-                    });
-                    header.col(|ui| {
-                        ui.strong("Idiomas");
-                    });
-                    header.col(|ui| {
-                        ui.strong("Texto");
-                    });
-                })
-                .body(|mut body| {
-                    for (idx, record) in records.iter().enumerate() {
-                        body.row(28.0, |mut row| {
-                            row.col(|ui| {
-                                ui.small(idx.to_string());
-                            });
-                            row.col(|ui| {
-                                ui.small(record.timestamp.format("%H:%M:%S").to_string());
-                            });
-                            row.col(|ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(record.source_lang.flag());
-                                    ui.label("→");
-                                    ui.label(record.target_lang.flag());
+        egui::ScrollArea::vertical()
+            .max_height(240.0)
+            .show(ui, |ui| {
+                TableBuilder::new(ui)
+                    .striped(true)
+                    .column(Column::auto().at_least(40.0))
+                    .column(Column::auto().at_least(80.0))
+                    .column(Column::auto().at_least(100.0))
+                    .column(Column::remainder().at_least(200.0))
+                    .header(24.0, |mut header| {
+                        header.col(|ui| {
+                            ui.strong("#");
+                        });
+                        header.col(|ui| {
+                            ui.strong("Hora");
+                        });
+                        header.col(|ui| {
+                            ui.strong("Idiomas");
+                        });
+                        header.col(|ui| {
+                            ui.strong("Texto");
+                        });
+                    })
+                    .body(|mut body| {
+                        for (idx, record) in records.iter().enumerate() {
+                            body.row(28.0, |mut row| {
+                                row.col(|ui| {
+                                    ui.small(idx.to_string());
+                                });
+                                row.col(|ui| {
+                                    ui.small(record.timestamp.format("%H:%M:%S").to_string());
+                                });
+                                row.col(|ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(record.source_lang.flag());
+                                        ui.label("→");
+                                        ui.label(record.target_lang.flag());
+                                    });
+                                });
+                                row.col(|ui| {
+                                    let display = preview(&record.source_text);
+                                    if ui
+                                        .selectable_label(self.selected == Some(record.id), display)
+                                        .clicked()
+                                    {
+                                        self.selected = Some(record.id);
+                                    }
                                 });
                             });
-                            row.col(|ui| {
-                                let display = preview(&record.source_text);
-                                ui.small(display);
-                            });
-                        });
-                    }
-                });
-        });
+                        }
+                    });
+            });
+        if let Some(record) = records.iter().find(|r| Some(r.id) == self.selected) {
+            ui.separator();
+            ui.label("Original:");
+            ui.label(&record.source_text);
+            ui.label("Traducción:");
+            ui.label(&record.translated_text);
+            if ui.button("📋 Copiar traducción").clicked() {
+                #[cfg(target_os = "android")]
+                if let Err(e) =
+                    crate::android_bridge::copy_clipboard(ui.ctx(), record.translated_text.clone())
+                {
+                    self.status = Some(e.to_string());
+                }
+                #[cfg(not(target_os = "android"))]
+                ui.ctx().copy_text(record.translated_text.clone());
+            }
+        }
     }
 }
 
@@ -133,5 +189,50 @@ mod tests {
     fn preview_preserves_utf8_boundaries() {
         let text = format!("{}é🌍", "a".repeat(79));
         assert_eq!(preview(&text), format!("{}é...", "a".repeat(79)));
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn export_history(state: &AppState, csv_format: bool) -> String {
+    let extension = if csv_format { "csv" } else { "json" };
+    let Some(path) = rfd::FileDialog::new()
+        .set_file_name(format!("rustytranslate-history.{extension}"))
+        .add_filter(extension, &[extension])
+        .save_file()
+    else {
+        return "Exportación cancelada".into();
+    };
+    let records = state.history.read().clone();
+    let result = (|| -> anyhow::Result<()> {
+        let data = if csv_format {
+            let mut writer = csv::Writer::from_writer(Vec::new());
+            writer.write_record(["fecha", "origen", "destino", "texto", "traduccion"])?;
+            for record in &records {
+                // Force potential spreadsheet formula cells to be plain text.
+                fn safe(text: &str) -> String {
+                    if text.starts_with(['=', '+', '-', '@', char::from(9), char::from(13)]) {
+                        format!("'{text}")
+                    } else {
+                        text.to_owned()
+                    }
+                }
+                writer.serialize((
+                    record.timestamp.to_rfc3339(),
+                    record.source_lang.code(),
+                    record.target_lang.code(),
+                    safe(&record.source_text),
+                    safe(&record.translated_text),
+                ))?;
+            }
+            writer.into_inner().map_err(|e| anyhow::anyhow!("{e}"))?
+        } else {
+            serde_json::to_vec_pretty(&records)?
+        };
+        crate::utils::atomic_write(&path, &data)?;
+        Ok(())
+    })();
+    match result {
+        Ok(()) => format!("Historial exportado a {}", path.display()),
+        Err(e) => format!("No se pudo exportar: {e}"),
     }
 }

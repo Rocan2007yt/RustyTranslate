@@ -127,10 +127,11 @@ impl SettingsPanel {
                                 OcrEngineType::SherpaOnnx,
                                 "PP-OCRv4 (ONNX Runtime)",
                             );
+                            #[cfg(not(target_os="android"))]
                             ui.selectable_value(
                                 &mut self.temp_settings.ocr.engine,
                                 OcrEngineType::Tesseract,
-                                "Tesseract",
+                                "Tesseract (instalación externa)",
                             );
                         });
 
@@ -148,6 +149,12 @@ impl SettingsPanel {
                         )
                         .text("Umbral reconocimiento"),
                     );
+                    egui::ComboBox::from_id_salt("ocr_script")
+                        .selected_text(if self.temp_settings.ocr.language.as_deref()==Some("zh") {"Chino (PP-OCRv4)"} else {"Latino (PP-OCRv5)"})
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.temp_settings.ocr.language,None,"Latino (incluye español)");
+                            ui.selectable_value(&mut self.temp_settings.ocr.language,Some("zh".into()),"Chino (PP-OCRv4)");
+                        });
                     ui.label("Motor CPU local (compatible con todos los instaladores)");
                     self.temp_settings.ocr.use_gpu = false;
 
@@ -195,9 +202,26 @@ impl SettingsPanel {
 
                     ui.separator();
 
+                    #[cfg(feature="global-hotkeys")]
+                    {
+                        ui.heading("Atajos globales");
+                        ui.checkbox(&mut self.temp_settings.hotkeys.enabled,"Activar cuando el sistema lo permita");
+                        for(label,shortcut)in[
+                            ("Traducir portapapeles",&mut self.temp_settings.hotkeys.translate_clipboard),
+                            ("OCR del portapapeles",&mut self.temp_settings.hotkeys.ocr_clipboard),
+                            ("Ayuda de captura",&mut self.temp_settings.hotkeys.capture_screen),
+                            ("Mostrar ventana",&mut self.temp_settings.hotkeys.toggle_window),
+                            ("Intercambiar idiomas",&mut self.temp_settings.hotkeys.swap_languages),
+                        ]{ui.horizontal(|ui|{ui.label(label);ui.text_edit_singleline(shortcut);});}
+                        ui.small("Los atajos globales dependen del sistema operativo y pueden no estar disponibles en Wayland.");
+                    }
+
                     // Botones
                     ui.horizontal(|ui| {
                         if ui.button("💾 Guardar").clicked() {
+                            if !self.temp_settings.translation.auto_detect && self.temp_settings.translation.source_lang==Language::Auto{
+                                self.temp_settings.translation.source_lang=Language::Spanish;
+                            }
                             *state.settings.write() = self.temp_settings.clone();
                             state
                                 .translator

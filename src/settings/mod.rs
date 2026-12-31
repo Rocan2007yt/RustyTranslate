@@ -28,7 +28,15 @@ impl AppSettings {
 
         if config_path.exists() {
             let content = std::fs::read_to_string(&config_path)?;
-            let settings: AppSettings = serde_json::from_str(&content)?;
+            let mut settings: AppSettings = serde_json::from_str(&content)?;
+            if settings.translation.target_lang == Language::Auto {
+                settings.translation.target_lang = Language::English;
+            }
+            if !settings.translation.auto_detect
+                && settings.translation.source_lang == Language::Auto
+            {
+                settings.translation.source_lang = Language::Spanish;
+            }
             info!("Configuración cargada desde {}", config_path.display());
             Ok(settings)
         } else {
@@ -43,7 +51,7 @@ impl AppSettings {
         let config_path = config_dir.join("settings.json");
 
         let content = serde_json::to_string_pretty(self)?;
-        std::fs::write(&config_path, content)?;
+        crate::utils::atomic_write(&config_path, content.as_bytes())?;
         debug!("Configuración guardada en {}", config_path.display());
         Ok(())
     }

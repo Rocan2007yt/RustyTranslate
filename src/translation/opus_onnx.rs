@@ -45,6 +45,9 @@ impl OpusOnnxBackend {
     }
 
     fn load(&self, pair: (Language, Language), path: PathBuf) -> Result<Model> {
+        if let Some(spec) = crate::translation::model_catalog::model_spec(pair.0, pair.1) {
+            crate::translation::model_catalog::verify_model_files(spec, &path)?;
+        }
         let config: MarianConfig =
             serde_json::from_slice(&std::fs::read(path.join("config.json"))?)?;
         if config.model_type != "marian" {

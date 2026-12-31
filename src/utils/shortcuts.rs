@@ -109,11 +109,17 @@ pub fn parse_hotkey(s: &str) -> Option<(Modifiers, Code)> {
             "shift" => modifiers |= Modifiers::SHIFT,
             "meta" | "super" | "cmd" | "command" => modifiers |= Modifiers::META,
             _ => {
-                key = parse_key_code(&part);
+                if key.is_some() {
+                    return None;
+                }
+                key = Some(parse_key_code(&part)?);
             }
         }
     }
 
+    if modifiers.is_empty() {
+        return None;
+    }
     key.map(|k| (modifiers, k))
 }
 
@@ -271,5 +277,16 @@ fn format_key_code(key: Code) -> &'static str {
         Code::ArrowLeft => "Left",
         Code::ArrowRight => "Right",
         _ => "?",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn invalid_global_hotkeys_rejected() {
+        assert!(super::parse_hotkey("Ctrl+Shift+T").is_some());
+        assert!(super::parse_hotkey("T").is_none());
+        assert!(super::parse_hotkey("Ctrl+T+O").is_none());
+        assert!(super::parse_hotkey("Ctrl+invalid").is_none());
     }
 }

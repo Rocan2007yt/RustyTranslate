@@ -3,6 +3,8 @@
 pub mod preprocess;
 #[cfg(feature = "sherpa-ocr")]
 pub mod sherpa;
+#[cfg(not(target_os = "android"))]
+pub mod tesseract;
 
 use std::sync::Arc;
 
@@ -70,48 +72,26 @@ impl From<OcrSettings> for OcrConfig {
     }
 }
 
-/// Mock OCR engine para cuando no hay feature sherpa-ocr
-#[cfg(not(feature = "sherpa-ocr"))]
-mod mock_ocr {
-    use super::*;
-    use crate::ocr::OcrConfig;
-    use std::path::PathBuf;
-
-    pub struct MockOcr;
-
-    impl MockOcr {
-        pub fn new(_models_dir: PathBuf, _config: OcrConfig) -> Self {
-            Self
-        }
+/// Explicit unavailable engine; never fabricates recognition output.
+struct UnavailableOcr(&'static str);
+impl OcrEngine for UnavailableOcr {
+    fn name(&self) -> &'static str {
+        self.0
     }
-
-    impl OcrEngine for MockOcr {
-        fn name(&self) -> &'static str {
-            "Mock OCR (sin feature sherpa-ocr)"
-        }
-
-        fn is_ready(&self) -> bool {
-            false
-        }
-
-        fn recognize(&self, _image: &RgbaImage) -> Result<OcrResult> {
-            Err(anyhow::anyhow!(
-                "OCR no disponible. Habilita feature 'sherpa-ocr'"
-            ))
-        }
-
-        fn recognize_with_regions(
-            &self,
-            _image: &RgbaImage,
-            _regions: &[(i32, i32, i32, i32)],
-        ) -> Result<Vec<OcrResult>> {
-            Err(anyhow::anyhow!(
-                "OCR no disponible. Habilita feature 'sherpa-ocr'"
-            ))
-        }
-
-        fn shutdown(&self) {}
+    fn is_ready(&self) -> bool {
+        false
     }
+    fn recognize(&self, _image: &RgbaImage) -> Result<OcrResult> {
+        Err(anyhow::anyhow!("{}", self.0))
+    }
+    fn recognize_with_regions(
+        &self,
+        _image: &RgbaImage,
+        _regions: &[(i32, i32, i32, i32)],
+    ) -> Result<Vec<OcrResult>> {
+        Err(anyhow::anyhow!("{}", self.0))
+    }
+    fn shutdown(&self) {}
 }
 
 /// Factory para crear motores OCR
@@ -126,19 +106,16 @@ impl OcrFactory {
                 settings.into(),
             )),
             #[cfg(not(feature = "sherpa-ocr"))]
-            crate::settings::OcrEngineType::SherpaOnnx => Arc::new(mock_ocr::MockOcr),
+            crate::settings::OcrEngineType::SherpaOnnx => Arc::new(UnavailableOcr(
+                "ONNX OCR no está incluido en esta compilación",
+            )),
             crate::settings::OcrEngineType::Tesseract => {
-                #[cfg(feature = "sherpa-ocr")]
-                {
-                    Arc::new(sherpa::SherpaOcr::new(
-                        crate::settings::AppSettings::models_dir().join("ocr"),
-                        settings.into(),
-                    ))
-                }
-                #[cfg(not(feature = "sherpa-ocr"))]
-                {
-                    Arc::new(mock_ocr::MockOcr)
-                }
+                #[cfg(not(target_os = "android"))]
+                return Arc::new(tesseract::TesseractOcr::new(settings.into()));
+                #[cfg(target_os = "android")]
+                return Arc::new(UnavailableOcr(
+                    "Tesseract no está incluido en Android; selecciona PP-OCRv4/5",
+                ));
             }
         }
     }

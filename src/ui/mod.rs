@@ -42,6 +42,7 @@ pub struct UiState {
     // Configuración
     pub settings_changed: bool,
     pub engines_changed: bool,
+    pub history_changed: bool,
     pub needs_repaint: bool,
 
     // Diálogos
@@ -76,6 +77,7 @@ impl Default for UiState {
             selected_history_index: None,
             settings_changed: false,
             engines_changed: false,
+            history_changed: false,
             needs_repaint: false,
             request_image_open: false,
             last_translation: None,

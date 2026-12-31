@@ -3,10 +3,24 @@
 use image::{GrayImage, ImageBuffer, Rgb, Rgba};
 use std::path::Path;
 
-/// Cargar imagen desde archivo
-pub fn load_image<P: AsRef<Path>>(path: P) -> anyhow::Result<ImageBuffer<Rgba<u8>, Vec<u8>>> {
-    let img = image::open(path)?;
-    Ok(img.to_rgba8())
+fn decode_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits
+}
+
+/// Load user-selected image with bounded decoder allocations.
+pub fn load_image<P: AsRef<Path>>(path: P) -> anyhow::Result<image::RgbaImage> {
+    let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
+    reader.limits(decode_limits());
+    Ok(reader.decode()?.to_rgba8())
+}
+pub fn load_image_bytes(bytes: &[u8]) -> anyhow::Result<image::RgbaImage> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    reader.limits(decode_limits());
+    Ok(reader.decode()?.to_rgba8())
 }
 
 /// Guardar imagen a archivo

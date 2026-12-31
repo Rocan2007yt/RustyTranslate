@@ -70,7 +70,7 @@ impl OcrPanel {
             ui.style().visuals.widgets.noninteractive.bg_stroke,
         );
         let hint = if cfg!(target_os = "android") {
-            "La selección de imágenes aún no está disponible en Android"
+            "📁 Pulsa para seleccionar una imagen"
         } else {
             "📁 Arrastra una imagen aquí\no pulsa para seleccionar"
         };
@@ -82,6 +82,13 @@ impl OcrPanel {
             ui.style().visuals.text_color(),
         );
 
+        #[cfg(target_os = "android")]
+        if response.clicked() {
+            if let Err(e) = crate::android_bridge::pick_image(ui.ctx()) {
+                self.error = Some(e.to_string());
+            }
+        }
+
         #[cfg(not(target_os = "android"))]
         {
             if response.clicked() {
@@ -92,20 +99,20 @@ impl OcrPanel {
                     )
                     .pick_file()
                 {
-                    match image::open(path) {
-                        Ok(img) => self.load_image(img.to_rgba8()),
+                    match crate::utils::image::load_image(path) {
+                        Ok(img) => self.load_image(img),
                         Err(e) => self.error = Some(format!("No se pudo abrir la imagen: {e}")),
                     }
                 }
             }
             if let Some(file) = ui.ctx().input(|i| i.raw.dropped_files.first().cloned()) {
                 let image = match (file.path, file.bytes) {
-                    (Some(path), _) => image::open(path),
-                    (_, Some(bytes)) => image::load_from_memory(&bytes),
+                    (Some(path), _) => crate::utils::image::load_image(path),
+                    (_, Some(bytes)) => crate::utils::image::load_image_bytes(&bytes),
                     _ => return,
                 };
                 match image {
-                    Ok(img) => self.load_image(img.to_rgba8()),
+                    Ok(img) => self.load_image(img),
                     Err(e) => self.error = Some(format!("No se pudo abrir la imagen: {e}")),
                 }
             }
@@ -181,7 +188,7 @@ impl OcrPanel {
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(
-                        ocr_ready && self.active.is_none(),
+                        self.active.is_none(),
                         egui::Button::new(RichText::new("🔍 Procesar OCR").size(16.0)),
                     )
                     .clicked()
@@ -207,14 +214,14 @@ impl OcrPanel {
             ui.heading("📄 Resultado OCR");
             ui.label(&result.ocr.text);
             if ui.button("📋 Copiar texto OCR").clicked() {
-                ui.ctx().copy_text(result.ocr.text.clone());
+                copy_text(ui.ctx(), result.ocr.text.clone());
             }
             match &result.translation {
                 Ok(record) => {
                     ui.heading("🌐 Traducción");
                     ui.label(&record.translated_text);
                     if ui.button("📋 Copiar traducción").clicked() {
-                        ui.ctx().copy_text(record.translated_text.clone());
+                        copy_text(ui.ctx(), record.translated_text.clone());
                     }
                 }
                 Err(e) => {
@@ -278,4 +285,11 @@ impl OcrPanel {
             ctx.request_repaint();
         });
     }
+}
+
+fn copy_text(ctx: &egui::Context, text: String) {
+    #[cfg(target_os = "android")]
+    let _ = crate::android_bridge::copy_clipboard(ctx, text);
+    #[cfg(not(target_os = "android"))]
+    ctx.copy_text(text);
 }

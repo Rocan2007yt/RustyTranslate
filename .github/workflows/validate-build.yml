@@ -37,6 +37,8 @@ jobs:
         shell: pwsh
         run: |
           python scripts/fetch_ort_runtime.py windows-x64 ort-runtime
+          python scripts/fetch_latin_ocr.py latin-ocr
+          "RUSTYTRANSLATE_LATIN_MODEL_DIR=$(Resolve-Path latin-ocr)" >> $env:GITHUB_ENV
           python scripts/fetch_test_model.py "$env:RUNNER_TEMP/model-fixtures"
           "ORT_DYLIB_PATH=$(Resolve-Path ort-runtime/onnxruntime.dll)" >> $env:GITHUB_ENV
           "RUSTYTRANSLATE_TEST_TRANSLATION_MODELS=$env:RUNNER_TEMP/model-fixtures" >> $env:GITHUB_ENV
@@ -60,6 +62,7 @@ jobs:
           Copy-Item target/release/rustytranslate.exe windows-payload/
           Copy-Item README.md windows-payload/
           Copy-Item ort-runtime/* windows-payload/
+          Copy-Item assets/licenses windows-payload/ -Recurse
           Get-ChildItem target/release -Filter '*.dll' | Where-Object Name -ne 'rustytranslate.dll' | Copy-Item -Destination windows-payload/
           'VALIDATION ONLY: local inference requires installed translation models; OCR models are bundled.' | Set-Content windows-payload/VALIDATION.txt
           Compress-Archive -Path 'windows-payload/*' -DestinationPath "dist/$pkg-portable.zip" -Force
@@ -92,6 +95,9 @@ jobs:
           if (-not (Test-Path "dist/$pkg-Setup.exe")) { throw 'Setup.exe missing' }
           Expand-Archive "dist/$pkg-portable.zip" -DestinationPath "$env:RUNNER_TEMP\rustytranslate-portable" -Force
           if (-not (Test-Path "$env:RUNNER_TEMP\rustytranslate-portable\rustytranslate.exe") -or -not (Test-Path "$env:RUNNER_TEMP\rustytranslate-portable\onnxruntime.dll")) { throw 'Portable ZIP missing exe or runtime' }
+          Remove-Item Env:ORT_DYLIB_PATH -ErrorAction SilentlyContinue
+          & "$env:RUNNER_TEMP\rustytranslate-portable\rustytranslate.exe" --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Portable executable self-test failed' }
       - name: Smoke install and uninstall
         shell: pwsh
         run: |
@@ -103,6 +109,9 @@ jobs:
           $appdir = Join-Path $env:LOCALAPPDATA 'Programs\RustyTranslate Validation'
           $exe = Join-Path $appdir 'rustytranslate.exe'
           if (-not (Test-Path $exe) -or -not (Test-Path (Join-Path $appdir 'onnxruntime.dll'))) { throw 'App or runtime not installed' }
+          Remove-Item Env:ORT_DYLIB_PATH -ErrorAction SilentlyContinue
+          & $exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Installed executable self-test failed' }
           $unins = Join-Path $appdir 'unins000.exe'
           $u = Start-Process $unins -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -PassThru -Wait
           if ($u.ExitCode -ne 0) { throw "Uninstall failed: $($u.ExitCode)" }
@@ -138,6 +147,8 @@ jobs:
       - name: Verify native inference runtime and model
         run: |
           python3 scripts/fetch_ort_runtime.py linux-x64 ort-runtime
+          python3 scripts/fetch_latin_ocr.py latin-ocr
+          echo "RUSTYTRANSLATE_LATIN_MODEL_DIR=$GITHUB_WORKSPACE/latin-ocr" >> "$GITHUB_ENV"
           python3 scripts/fetch_test_model.py "$RUNNER_TEMP/model-fixtures"
           echo "ORT_DYLIB_PATH=$GITHUB_WORKSPACE/ort-runtime/libonnxruntime.so" >> "$GITHUB_ENV"
           echo "RUSTYTRANSLATE_TEST_TRANSLATION_MODELS=$RUNNER_TEMP/model-fixtures" >> "$GITHUB_ENV"
@@ -155,7 +166,7 @@ jobs:
           mkdir -p dist deb-stage/DEBIAN deb-stage/usr/bin deb-stage/usr/share/applications deb-stage/usr/share/pixmaps deb-stage/usr/lib/rustytranslate deb-stage/usr/share/doc/rustytranslate
           install -m755 target/release/rustytranslate deb-stage/usr/bin/rustytranslate
           install -m644 ort-runtime/*.so deb-stage/usr/lib/rustytranslate/
-          install -m644 ort-runtime/LICENSE ort-runtime/ThirdPartyNotices.txt deb-stage/usr/share/doc/rustytranslate/
+          install -m644 assets/licenses/* deb-stage/usr/share/doc/rustytranslate/
 
           install -m644 assets/icons/icon.png deb-stage/usr/share/pixmaps/rustytranslate.png
           cat > deb-stage/usr/share/applications/rustytranslate.desktop <<'EOF'
@@ -177,6 +188,9 @@ jobs:
           dpkg-deb --root-owner-group --build deb-stage "dist/rustytranslate-v${version}-linux-x64-validation.deb"
           dpkg-deb --info "dist/rustytranslate-v${version}-linux-x64-validation.deb"
           dpkg-deb --contents "dist/rustytranslate-v${version}-linux-x64-validation.deb"
+          dpkg-deb -x "dist/rustytranslate-v${version}-linux-x64-validation.deb" "$RUNNER_TEMP/deb-extracted"
+          # No network access, and use only the runtime bundled in the DEB payload.
+          sudo -E unshare --net env -u ORT_DYLIB_PATH "$RUNNER_TEMP/deb-extracted/usr/bin/rustytranslate" --self-test
       - uses: actions/upload-artifact@v6
         with:
           name: linux-x64-deb-validation
@@ -197,13 +211,14 @@ jobs:
           export LDAI_OUTPUT="rustytranslate-v${version}-linux-x64-validation.AppImage"
           mkdir -p appimage-icons RustyTranslate.AppDir/usr/lib RustyTranslate.AppDir/usr/share/doc/rustytranslate
           cp ort-runtime/*.so RustyTranslate.AppDir/usr/lib/
-          cp ort-runtime/LICENSE ort-runtime/ThirdPartyNotices.txt RustyTranslate.AppDir/usr/share/doc/rustytranslate/
+          cp assets/licenses/* RustyTranslate.AppDir/usr/share/doc/rustytranslate/
           convert assets/icons/icon.png -resize 512x512 appimage-icons/rustytranslate.png
           test "$(identify -format '%wx%h' appimage-icons/rustytranslate.png)" = 512x512
           ./linuxdeploy-x86_64.AppImage --appdir RustyTranslate.AppDir --executable target/release/rustytranslate --desktop-file deb-stage/usr/share/applications/rustytranslate.desktop --icon-file appimage-icons/rustytranslate.png --output appimage
           test -s "$LDAI_OUTPUT"
           mv "$LDAI_OUTPUT" dist/
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/dist/$LDAI_OUTPUT" --appimage-extract >/dev/null && test -x squashfs-root/AppRun && test -x squashfs-root/usr/bin/rustytranslate && test -s squashfs-root/usr/lib/libonnxruntime.so)
+          sudo -E unshare --net env -u ORT_DYLIB_PATH "$RUNNER_TEMP/squashfs-root/AppRun" --self-test
       - uses: actions/upload-artifact@v6
         with:
           name: linux-x64-appimage-validation
@@ -242,6 +257,8 @@ jobs:
         run: |
           test "$(uname -m)" = "${{ matrix.macho }}"
           python3 scripts/fetch_ort_runtime.py macos-${{ matrix.arch }} ort-runtime
+          python3 scripts/fetch_latin_ocr.py latin-ocr
+          echo "RUSTYTRANSLATE_LATIN_MODEL_DIR=$GITHUB_WORKSPACE/latin-ocr" >> "$GITHUB_ENV"
           python3 scripts/fetch_test_model.py "$RUNNER_TEMP/model-fixtures"
           echo "ORT_DYLIB_PATH=$GITHUB_WORKSPACE/ort-runtime/libonnxruntime.dylib" >> "$GITHUB_ENV"
           echo "RUSTYTRANSLATE_TEST_TRANSLATION_MODELS=$RUNNER_TEMP/model-fixtures" >> "$GITHUB_ENV"
@@ -261,7 +278,7 @@ jobs:
           binary="$app/Contents/MacOS/rustytranslate"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks" dist
           install -m755 ort-runtime/libonnxruntime.dylib "$app/Contents/Frameworks/"
-          install -m644 ort-runtime/LICENSE ort-runtime/ThirdPartyNotices.txt "$app/Contents/Resources/"
+          install -m644 assets/licenses/* "$app/Contents/Resources/"
           test "$(lipo -archs "$app/Contents/Frameworks/libonnxruntime.dylib")" = "${{ matrix.macho }}"
           install -m 755 target/${{ matrix.target }}/release/rustytranslate "$binary"
           install -m 644 assets/icons/rustytranslate.icns "$app/Contents/Resources/rustytranslate.icns"
@@ -272,7 +289,9 @@ jobs:
             exit 1
           fi
           min_os=$(vtool -show-build "$binary" | awk '/^[[:space:]]*minos / {print $2; exit} /^[[:space:]]*version / {print $2; exit}')
-          min_os=${min_os:-15.0}
+          runtime_min=$(vtool -show-build "$app/Contents/Frameworks/libonnxruntime.dylib" | awk '/^[[:space:]]*minos / {print $2; exit} /^[[:space:]]*version / {print $2; exit}')
+          test -n "$min_os" && test -n "$runtime_min"
+          min_os=$(python3 -c 'import sys; print(max(sys.argv[1:], key=lambda x: tuple(int(n) for n in x.split("."))))' "$min_os" "$runtime_min")
           plutil -create xml1 "$app/Contents/Info.plist"
           plutil -insert CFBundleDevelopmentRegion -string es "$app/Contents/Info.plist"
           plutil -insert CFBundleName -string RustyTranslate "$app/Contents/Info.plist"
@@ -292,8 +311,21 @@ jobs:
           codesign --verify --strict --verbose=2 "$app"
           ln -s /Applications "$stage/Applications"
           dmg="dist/rustytranslate-v${version}-macos-${{ matrix.arch }}-validation.dmg"
-          hdiutil create -volname RustyTranslate -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
+          for attempt in 1 2 3; do
+            if hdiutil create -volname RustyTranslate -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"; then
+              break
+            fi
+            test "$attempt" -lt 3 || exit 1
+            sleep 5
+          done
           hdiutil verify "$dmg"
+          mount="$RUNNER_TEMP/rustytranslate-mounted"
+          mkdir -p "$mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount" || true' EXIT
+          env -u ORT_DYLIB_PATH "$mount/RustyTranslate.app/Contents/MacOS/rustytranslate" --self-test
+          hdiutil detach "$mount"
+          trap - EXIT
           test -s "$dmg"
           shasum -a 256 "$dmg" > "$dmg.sha256"
       - uses: actions/upload-artifact@v6
@@ -336,6 +368,10 @@ jobs:
       - name: Verify Android native inference runtime
         run: |
           python3 scripts/fetch_ort_runtime.py android-arm64 android/app/src/main/jniLibs/arm64-v8a
+          python3 scripts/fetch_latin_ocr.py latin-ocr
+          echo "RUSTYTRANSLATE_LATIN_MODEL_DIR=$GITHUB_WORKSPACE/latin-ocr" >> "$GITHUB_ENV"
+          mkdir -p android/app/src/main/assets/licenses
+          cp assets/licenses/* android/app/src/main/assets/licenses/
           readelf -h android/app/src/main/jniLibs/arm64-v8a/libonnxruntime.so | grep 'Machine:.*AArch64'
       - name: Cross-compile ARM64 Rust library
         run: |
@@ -364,7 +400,7 @@ jobs:
           cat apk-badging.txt
           grep "package: name='com.rustytranslate.app'" apk-badging.txt
           grep "native-code: 'arm64-v8a'" apk-badging.txt
-          grep "launchable-activity: name='com.google.androidgamesdk.GameActivity'" apk-badging.txt
+          grep "launchable-activity: name='com.rustytranslate.app.RustyTranslateActivity'" apk-badging.txt
           unzip -t "$APK"
           unzip -p "$APK" lib/arm64-v8a/libonnxruntime.so > "$RUNNER_TEMP/ort-android.so"
           readelf -h "$RUNNER_TEMP/ort-android.so" | grep 'Machine:.*AArch64'

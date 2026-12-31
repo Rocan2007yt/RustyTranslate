@@ -17,6 +17,8 @@ pub struct ModelSpec {
     pub revision: String,
     pub files: Vec<ModelFile>,
     pub target_prefix: Option<String>,
+    pub base_model: String,
+    pub licenses: Vec<String>,
 }
 #[derive(Debug, Clone, Deserialize)]
 pub struct ModelFile {
@@ -39,6 +41,34 @@ pub fn catalog() -> &'static [ModelSpec] {
                 .expect("Checked-in catalog")
         })
         .as_slice()
+}
+
+pub fn model_spec(from: Language, to: Language) -> Option<&'static ModelSpec> {
+    let pair = format!("{}-{}", from.code(), to.code());
+    catalog().iter().find(|m| m.pair == pair)
+}
+
+pub fn verify_model_files(spec: &ModelSpec, root: &Path) -> Result<()> {
+    for file in &spec.files {
+        let path = root.join(&file.name);
+        let mut input = std::fs::File::open(&path)?;
+        if input.metadata()?.len() != file.size {
+            bail!("Modelo dañado: tamaño de {} no coincide", file.name);
+        }
+        let mut hasher = Sha256::new();
+        let mut buffer = [0u8; 65536];
+        loop {
+            let n = input.read(&mut buffer)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buffer[..n]);
+        }
+        if format!("{:x}", hasher.finalize()) != file.sha256 {
+            bail!("Modelo dañado: SHA-256 de {} no coincide", file.name);
+        }
+    }
+    Ok(())
 }
 
 pub fn target_prefix(from: Language, to: Language) -> Option<&'static str> {
@@ -97,7 +127,7 @@ pub fn install(root: &Path, spec: &ModelSpec, progress: impl Fn(f32)) -> Result<
         // Keep the license/revision/source metadata beside the model for offline provenance.
         std::fs::write(
             staging.join("source.txt"),
-            format!("{}\nRevision: {}\n", spec.repo, spec.revision),
+            format!("ONNX conversion: {}\nRevision: {}\nSource: https://huggingface.co/{}\nLicenses: {}\n", spec.repo, spec.revision, spec.base_model, spec.licenses.join(", ")),
         )?;
         std::fs::rename(&staging, &final_dir)?;
         Ok(())

@@ -16,6 +16,11 @@ use std::{
 
 const DET: &[u8] = include_bytes!("../../custom_models/ocr/ppocr_v4_det.onnx");
 const REC: &[u8] = include_bytes!("../../custom_models/ocr/ppocr_v4_rec.onnx");
+#[cfg(latin_ocr_embedded)]
+const LATIN_REC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/latin_rec.onnx"));
+#[cfg(not(latin_ocr_embedded))]
+const LATIN_REC: &[u8] = &[];
+const LATIN_KEYS: &str = include_str!("../../custom_models/ocr/ppocr_v5_latin_keys.txt");
 const KEYS: &str = include_str!("../../custom_models/ocr/ppocr_keys_v1.txt");
 const FILES: [&str; 3] = [
     "ppocr_v4_det.onnx",
@@ -27,6 +32,7 @@ struct Models {
     detector: Session,
     recognizer: Session,
     keys: Vec<String>,
+    bgr: bool,
 }
 
 pub struct SherpaOcr {
@@ -60,15 +66,23 @@ impl SherpaOcr {
             builder.commit_from_memory(DET)
         }
         .map_err(|e| anyhow!("Modelo OCR de detección: {e}"))?;
+        let use_latin = !custom && self.config.language.as_deref() != Some("zh");
+        if use_latin && LATIN_REC.is_empty() {
+            bail!("El reconocedor latino no está incluido en esta compilación. Ejecuta scripts/fetch_latin_ocr.py antes de compilar o selecciona el modelo chino en configuración.");
+        }
         let mut builder = crate::onnx_runtime::builder(self.config.num_threads)?;
         let recognizer = if custom {
             builder.commit_from_file(&paths[1])
+        } else if use_latin {
+            builder.commit_from_memory(LATIN_REC)
         } else {
             builder.commit_from_memory(REC)
         }
         .map_err(|e| anyhow!("Modelo OCR de reconocimiento: {e}"))?;
         let key_text = if custom {
             std::fs::read_to_string(&paths[2])?
+        } else if use_latin {
+            LATIN_KEYS.to_owned()
         } else {
             KEYS.to_owned()
         };
@@ -82,6 +96,7 @@ impl SherpaOcr {
             detector,
             recognizer,
             keys,
+            bgr: use_latin,
         })
     }
 
@@ -94,7 +109,7 @@ impl SherpaOcr {
         let w = ((image.width() as f32 * scale / 32.0).round() as u32 * 32).max(32);
         let h = ((image.height() as f32 * scale / 32.0).round() as u32 * 32).max(32);
         let scaled = resize(image, w, h, FilterType::Triangle);
-        let det_input = normalized(&scaled, true);
+        let det_input = normalized(&scaled, true, false);
         let tensor = Tensor::from_array(([1usize, 3, h as usize, w as usize], det_input))
             .map_err(|e| anyhow!("{e}"))?;
         let outputs = models
@@ -123,11 +138,12 @@ impl SherpaOcr {
         regions.sort_by_key(|r| (r.1 / 12, r.0));
         let mut results = Vec::new();
         for (x, y, width, height) in regions {
-            let pad = (height as f32 * 0.35).round() as usize;
-            let x0 = (x.saturating_sub(pad) * image.width() as usize / dw) as u32;
-            let y0 = (y.saturating_sub(pad) * image.height() as usize / dh) as u32;
-            let x1 = ((x + width + pad).min(dw) * image.width() as usize / dw) as u32;
-            let y1 = ((y + height + pad).min(dh) * image.height() as usize / dh) as u32;
+            let padx = (height as f32 * 0.5).round() as usize;
+            let pady = height;
+            let x0 = (x.saturating_sub(padx) * image.width() as usize / dw) as u32;
+            let y0 = (y.saturating_sub(pady) * image.height() as usize / dh) as u32;
+            let x1 = ((x + width + padx).min(dw) * image.width() as usize / dw) as u32;
+            let y1 = ((y + height + pady).min(dh) * image.height() as usize / dh) as u32;
             if x1 <= x0 || y1 <= y0 {
                 continue;
             }
@@ -135,9 +151,11 @@ impl SherpaOcr {
             let rw = ((48.0 * region.width() as f32 / region.height() as f32).ceil() as u32)
                 .clamp(16, 2048);
             let scaled = resize(&region, rw, 48, FilterType::Triangle);
-            let tensor =
-                Tensor::from_array(([1usize, 3, 48, rw as usize], normalized(&scaled, false)))
-                    .map_err(|e| anyhow!("{e}"))?;
+            let tensor = Tensor::from_array((
+                [1usize, 3, 48, rw as usize],
+                normalized(&scaled, false, models.bgr),
+            ))
+            .map_err(|e| anyhow!("{e}"))?;
             let outputs = models
                 .recognizer
                 .run(ort::inputs![tensor])
@@ -169,14 +187,14 @@ impl SherpaOcr {
     }
 }
 
-fn normalized(image: &RgbaImage, detector: bool) -> Vec<f32> {
+fn normalized(image: &RgbaImage, detector: bool, bgr: bool) -> Vec<f32> {
     let n = image.width() as usize * image.height() as usize;
     let mut chw = vec![0.0; 3 * n];
     for (i, p) in image.pixels().enumerate() {
         for c in 0..3 {
             // Composite transparent images onto white before inference.
             let a = p[3] as f32 / 255.0;
-            let v = p[c] as f32 / 255.0 * a + (1.0 - a);
+            let v = p[if bgr { 2 - c } else { c }] as f32 / 255.0 * a + (1.0 - a);
             chw[c * n + i] = if detector {
                 (v - [0.485, 0.456, 0.406][c]) / [0.229, 0.224, 0.225][c]
             } else {
@@ -254,8 +272,12 @@ impl OcrEngine for SherpaOcr {
     fn is_ready(&self) -> bool {
         // Runtime errors are surfaced by recognize(), not hidden in the UI.
         let paths = FILES.map(|name| self.models_dir.join(name));
-        (!paths.iter().any(|path| path.exists()) || paths.iter().all(|path| path.is_file()))
-            && crate::onnx_runtime::environment().is_ok()
+        let custom = paths.iter().any(|path| path.exists());
+        (if custom {
+            paths.iter().all(|path| path.is_file())
+        } else {
+            self.config.language.as_deref() == Some("zh") || !LATIN_REC.is_empty()
+        }) && crate::onnx_runtime::environment().is_ok()
     }
     fn recognize(&self, image: &RgbaImage) -> Result<OcrResult> {
         let start = Instant::now();
@@ -326,10 +348,11 @@ mod tests {
     }
     #[test]
     fn real_ocr_distinct_images() {
-        let ocr = SherpaOcr::new(
-            Path::new("nonexistent-ocr-models").into(),
-            crate::settings::OcrSettings::default().into(),
-        );
+        let mut config = crate::settings::OcrSettings::default();
+        if LATIN_REC.is_empty() {
+            config.language = Some("zh".into());
+        }
+        let ocr = SherpaOcr::new(Path::new("nonexistent-ocr-models").into(), config.into());
         let img_a = image::load_from_memory(include_bytes!("../../tests/fixtures/ocr-rocan.png"))
             .unwrap()
             .to_rgba8();
@@ -341,5 +364,28 @@ mod tests {
         assert_eq!(a.text, "ROCAN 4827");
         assert_eq!(b.text, "Hola mundo 9135");
         assert!(a.confidence > 0.7 && b.confidence > 0.7);
+    }
+    #[cfg(latin_ocr_embedded)]
+    #[test]
+    fn spanish_ocr_exact_diacritics() {
+        let ocr = SherpaOcr::new(
+            Path::new("nonexistent-ocr-models").into(),
+            crate::settings::OcrSettings::default().into(),
+        );
+        let image = image::load_from_memory(include_bytes!("../../tests/fixtures/ocr-spanish.png"))
+            .unwrap()
+            .to_rgba8();
+        let result = ocr.recognize(&image).unwrap();
+        assert_eq!(result.text, "Pingüino, año y canción 4827");
+        assert!(result.confidence > 0.7);
+    }
+    #[test]
+    fn release_ci_includes_latin_model() {
+        if std::env::var_os("CI").is_some() {
+            assert!(
+                !LATIN_REC.is_empty(),
+                "Installer validation must embed the pinned Latin OCR model"
+            );
+        }
     }
 }

@@ -28,6 +28,10 @@
         "size": 1376,
         "sha256": "451ee0da95b01fe58d78f05c47e9ad89f0a17a4c03dcecb389136a12248ef9aa"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-ar-en",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -59,6 +63,10 @@
         "size": 1376,
         "sha256": "6754743ec4754957d8552dad869d1314f3af6626b67446ec4cebe5e2fbaa0fc4"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-de-en",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -90,6 +98,10 @@
         "size": 1376,
         "sha256": "64212746d9d77ad818ecb47faaa04678aa1b21f85153ca2c11ef6086bd0cfc0f"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-de-es",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -121,6 +133,10 @@
         "size": 1389,
         "sha256": "8135d646cd810090349e8833b7ba593ac3b72d632f8858cb34925bdbcb6a1bea"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-en-ar",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -152,6 +168,11 @@
         "size": 1411,
         "sha256": "517955ebf66cd6523f9982851dd41771b74fb2d9c00b4933ba2922ac7a63336f"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-en-de",
+    "licenses": [
+      "apache-2.0",
+      "cc-by-4.0"
     ]
   },
   {
@@ -183,6 +204,10 @@
         "size": 1468,
         "sha256": "499eae1f97eeba63172fc884f92fd727ae803b7ceb79c0f653aa4b011152af2f"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-en-es",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -214,6 +239,10 @@
         "size": 1411,
         "sha256": "b522b73fcc86f77981349c1df2a2e041eed0dbcbea4acf2635019cf21d51ffc0"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-en-fr",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -245,6 +274,10 @@
         "size": 1376,
         "sha256": "1cf40ab3aa16e8b6ea7c9766981de1da705a161564c0d5ad187c1e62e5c8ee85"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-en-it",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -276,6 +309,10 @@
         "size": 1377,
         "sha256": "4f2efbf2376779f8e2a4cbb55f9eed3a21779d0e5d4a29cba76b30ea302374a2"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-en-jap",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -307,6 +344,10 @@
         "size": 1376,
         "sha256": "3469caf791a6a038451e418d4254434087c94afc7d9676c03d38b9c64ce258c5"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-en-nl",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -339,7 +380,11 @@
         "sha256": "dc4f6f9ffbbf1196ff9e8329e5666fe190aef1b1c6806649d86b962b9bde292c"
       }
     ],
-    "target_prefix": ">>pt<<"
+    "target_prefix": ">>pt<<",
+    "base_model": "Helsinki-NLP/opus-mt-en-ROMANCE",
+    "licenses": [
+      "apache-2.0"
+    ]
   },
   {
     "pair": "en-ru",
@@ -370,6 +415,10 @@
         "size": 1376,
         "sha256": "db16bf0ea7bac239273214c3b9ab44577884227371a9a25e0191b7baf8d6f167"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-en-ru",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -401,6 +450,10 @@
         "size": 1503,
         "sha256": "4727d1229a04f95bf6f39abf949d8080615433d99d6ebd85f81c09edd247d5fa"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-en-zh",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -432,6 +485,10 @@
         "size": 1376,
         "sha256": "269706ddaecabd11da6c6505e6b6b617a7ee06deb5cf3bc59ac65ca302c7994b"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-es-de",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -463,6 +520,10 @@
         "size": 1433,
         "sha256": "fab3a7f93185bc5aa7b419f6a1e6e74d98c8f2a506c94493d3019bf46da3478d"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-es-en",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -494,6 +555,10 @@
         "size": 1376,
         "sha256": "5125afd086d77211f5a6fe09a24899b8d94e71acdf6dce6e91026053c43332e0"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-es-fr",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -525,6 +590,10 @@
         "size": 1376,
         "sha256": "f26e937b831afa67c9c7476a18eeb0de132766b8d8ec607e225f00382e8d6c2d"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-es-it",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -556,6 +625,10 @@
         "size": 1411,
         "sha256": "6c2851f154d7b88c7767e4fdcf8a5694a36a456bfa6cbcde1b13fdbade3b56f6"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-fr-en",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -587,6 +660,10 @@
         "size": 1376,
         "sha256": "20fb838043a5bd522abc2582149dfa2a0e45debe298098ef147b4b525de4a2c0"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-fr-es",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -618,6 +695,10 @@
         "size": 1376,
         "sha256": "4b82a23b7a91b213a934db70d0a33712a739fdd7c5686b02d89642d7dcfc7ac4"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-it-en",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -649,6 +730,10 @@
         "size": 1376,
         "sha256": "d5ab0dee386c08e3d6cc7c497a08a663f7da3dfcbe7356e3faf47f4517d0fe88"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-it-es",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -680,6 +765,10 @@
         "size": 1376,
         "sha256": "d35476f1d3858883feec67e5a63ddc387452a70fda9c8e26db99c71aa2ad6a34"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-ja-en",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -711,6 +800,10 @@
         "size": 1389,
         "sha256": "8260080db48141328ae198ede2b25483fa4a6f46dc2859784d6e21c188865e43"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-ko-en",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -742,6 +835,10 @@
         "size": 1376,
         "sha256": "e03f36d5475954f1c09b08d0da68d6ea06a051e299a399e740554ed768d2a99c"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-nl-en",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -773,6 +870,10 @@
         "size": 1376,
         "sha256": "98ccffdad4d25169e4621b05b70824b93855fcc1ac9e917a6faef0ead4d6c799"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-pl-en",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -804,6 +905,10 @@
         "size": 1361,
         "sha256": "df1876a346b1852ef4590bc74c6e180eb2ba10193cf2bded24c31876f357d83c"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-ROMANCE-en",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -835,6 +940,11 @@
         "size": 1376,
         "sha256": "60dc7d0906dbe42a1d740cdd7e84ce1534685b81fbe16005a0301adac69086ce"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-ru-en",
+    "licenses": [
+      "apache-2.0",
+      "cc-by-4.0"
     ]
   },
   {
@@ -866,6 +976,10 @@
         "size": 1376,
         "sha256": "c7997f0312362bd4b67b8f5184dd0ce9a09a8c6bfe76bddd1f7c5d1c58966fe0"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-tr-en",
+    "licenses": [
+      "apache-2.0"
     ]
   },
   {
@@ -897,6 +1011,11 @@
         "size": 1389,
         "sha256": "293d318fce41dbf04114eac45037bb88a32d7c4ee21011a75e24a8b98ca45ad1"
       }
+    ],
+    "base_model": "Helsinki-NLP/opus-mt-zh-en",
+    "licenses": [
+      "apache-2.0",
+      "cc-by-4.0"
     ]
   }
 ]

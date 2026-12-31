@@ -2,7 +2,10 @@
 use anyhow::{anyhow, Result};
 use ort::{
     environment::Environment,
-    session::{builder::GraphOptimizationLevel, Session, SessionBuilder},
+    session::{
+        builder::{GraphOptimizationLevel, SessionBuilder},
+        Session,
+    },
 };
 use std::{path::PathBuf, sync::OnceLock};
 

@@ -144,6 +144,12 @@ impl TranslatorPanel {
             self.source_type = Some(SourceType::Text);
         }
         ui.horizontal_wrapped(|ui| {
+            #[cfg(target_os = "android")]
+            if ui.button("📋 Pegar").clicked() {
+                if let Err(e) = crate::android_bridge::read_clipboard(ui.ctx()) {
+                    self.error = Some(e.to_string());
+                }
+            }
             #[cfg(not(target_os = "android"))]
             if ui.button("📋 Pegar").clicked() {
                 match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
@@ -178,6 +184,13 @@ impl TranslatorPanel {
             )
             .clicked()
         {
+            #[cfg(target_os = "android")]
+            if let Err(e) =
+                crate::android_bridge::copy_clipboard(ui.ctx(), self.translated_text.clone())
+            {
+                self.error = Some(e.to_string());
+            }
+            #[cfg(not(target_os = "android"))]
             ui.ctx().copy_text(self.translated_text.clone());
         }
     }

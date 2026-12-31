@@ -3,12 +3,16 @@
 // La crate se compila como binario de escritorio (src/main.rs) y como
 // cdylib para Android (android_main, usado por GameActivity vía Gradle).
 
+#[cfg(target_os = "android")]
+mod android_bridge;
 pub mod app;
 pub mod generated;
 pub mod lang;
 pub mod ocr;
 #[cfg(any(feature = "sherpa-ocr", feature = "opus-onnx"))]
 mod onnx_runtime;
+#[cfg(not(target_os = "android"))]
+mod self_test;
 pub mod settings;
 pub mod translation;
 pub mod ui;
@@ -21,6 +25,14 @@ use tracing_subscriber::{fmt, EnvFilter};
 static ICON_PNG: &[u8] = include_bytes!("../assets/icons/icon.png");
 
 pub fn run_desktop() {
+    #[cfg(not(target_os = "android"))]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--self-test")) {
+        if let Err(e) = self_test::run() {
+            eprintln!("RustyTranslate self-test: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     init_logging();
 
     std::panic::set_hook(Box::new(|panic_info| {
@@ -70,6 +82,7 @@ pub fn android_main(app: android_activity::AndroidApp) {
         std::env::set_var("RUSTYTRANSLATE_DATA_DIR", path);
     }
     init_logging();
+    android_bridge::setup(app.clone());
 
     use winit::platform::android::EventLoopBuilderExtAndroid;
 
@@ -88,6 +101,7 @@ pub fn android_main(app: android_activity::AndroidApp) {
     ) {
         tracing::error!("Error ejecutando aplicación: {}", e);
     }
+    android_bridge::clear();
 }
 
 fn init_logging() {
@@ -101,7 +115,8 @@ fn init_logging() {
         .with_file(true)
         .with_line_number(true)
         .with_ansi(cfg!(not(target_os = "windows")))
-        .init();
+        .try_init()
+        .ok();
 
     tracing::info!(
         "=== Iniciando RustyTranslate v{} ===",

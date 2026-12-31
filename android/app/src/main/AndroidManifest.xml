@@ -11,7 +11,7 @@
         android:allowBackup="false">
 
         <activity
-            android:name="com.google.androidgamesdk.GameActivity"
+            android:name=".RustyTranslateActivity"
             android:exported="true"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode|density"
             android:screenOrientation="unspecified">
