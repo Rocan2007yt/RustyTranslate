@@ -39,6 +39,8 @@ android {
 }
 
 dependencies {
+    // Align transitive Kotlin stdlib/JDK variants to avoid duplicate classes.
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
     // Actividad de juegos que carga librustytranslate.so (winit android-game-activity)
     implementation 'androidx.games:games-activity:4.4.0'
     implementation 'androidx.appcompat:appcompat:1.7.1'
