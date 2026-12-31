@@ -26,6 +26,7 @@ pub enum TranslationEngine {
     ArgosTranslate,
     #[cfg(feature = "opus-onnx")]
     OpusOnnx,
+    #[serde(other)]
     Auto,
 }
 

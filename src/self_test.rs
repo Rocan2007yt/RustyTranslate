@@ -5,7 +5,7 @@
     feature = "opus-onnx",
     not(target_os = "android")
 ))]
-pub fn run() -> anyhow::Result<()> {
+pub fn run(require_translation: bool) -> anyhow::Result<()> {
     use crate::{
         lang::Language,
         ocr::{sherpa::SherpaOcr, OcrEngine},
@@ -71,7 +71,19 @@ pub fn run() -> anyhow::Result<()> {
             thanks.to_lowercase().contains("thank") && hello != thanks,
             "Traducción inesperada: {thanks}"
         );
-        println!("Translation OK: {hello}; {thanks}");
+        let spanish = translator.translate(
+            "The penguin sings a song.",
+            Language::English,
+            Language::Spanish,
+        )?;
+        ensure!(
+            spanish.to_lowercase().contains("pingüino")
+                && spanish.to_lowercase().contains("canción"),
+            "Traducción inversa inesperada: {spanish}"
+        );
+        println!("Translation OK: {hello}; {thanks}; {spanish}");
+    } else if require_translation {
+        anyhow::bail!("Packaged translation test requires RUSTYTRANSLATE_TEST_TRANSLATION_MODELS");
     } else {
         println!("Translation inference not tested: no explicitly provided test model directory.");
     }
@@ -84,6 +96,6 @@ pub fn run() -> anyhow::Result<()> {
     feature = "opus-onnx",
     not(target_os = "android")
 )))]
-pub fn run() -> anyhow::Result<()> {
+pub fn run(_require_translation: bool) -> anyhow::Result<()> {
     anyhow::bail!("Native inference engines are not included in this build")
 }

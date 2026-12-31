@@ -13,6 +13,7 @@ use crate::translation::TranslationEngine;
 
 /// Configuración principal de la aplicación
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct AppSettings {
     pub translation: TranslationSettings,
     pub ocr: OcrSettings,
@@ -138,6 +139,7 @@ impl AppSettings {
 
 /// Configuración de traducción
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TranslationSettings {
     pub source_lang: Language,
     pub target_lang: Language,
@@ -171,6 +173,7 @@ impl Default for TranslationSettings {
 
 /// Configuración OCR
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct OcrSettings {
     pub engine: OcrEngineType,
     pub detection_threshold: f32,
@@ -205,6 +208,7 @@ pub enum OcrEngineType {
 
 /// Configuración de UI
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UiSettings {
     pub theme: Theme,
     pub language: String,
@@ -241,6 +245,7 @@ pub enum Theme {
 
 /// Configuración de atajos globales
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct HotkeySettings {
     pub translate_clipboard: String,
     pub ocr_clipboard: String,
@@ -265,6 +270,7 @@ impl Default for HotkeySettings {
 
 /// Configuración avanzada
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AdvancedSettings {
     pub check_updates: bool,
     pub telemetry: bool,

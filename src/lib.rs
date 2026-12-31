@@ -27,7 +27,10 @@ static ICON_PNG: &[u8] = include_bytes!("../assets/icons/icon.png");
 pub fn run_desktop() {
     #[cfg(not(target_os = "android"))]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--self-test")) {
-        if let Err(e) = self_test::run() {
+        let require_translation = std::env::args_os()
+            .skip(2)
+            .any(|arg| arg == "--require-translation");
+        if let Err(e) = self_test::run(require_translation) {
             eprintln!("RustyTranslate self-test: {e:#}");
             std::process::exit(1);
         }

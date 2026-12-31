@@ -333,4 +333,27 @@ mod tests {
         assert!(thanks.to_lowercase().contains("thank"), "{thanks}");
         assert_ne!(hello, thanks);
     }
+    #[test]
+    fn real_translation_reverse_direction_preserves_accents() {
+        let root = std::env::var_os("RUSTYTRANSLATE_TEST_TRANSLATION_MODELS")
+            .expect("Set test model directory");
+        let manager = Arc::new(ModelManager::new(
+            root.into(),
+            "nonexistent-ocr-models".into(),
+        ));
+        let mut settings = TranslationSettings::default();
+        settings.timeout = std::time::Duration::from_secs(90);
+        let backend = OpusOnnxBackend::new(manager, settings);
+        let result = backend
+            .translate(
+                "The penguin sings a song.",
+                Language::English,
+                Language::Spanish,
+            )
+            .unwrap();
+        assert!(
+            result.to_lowercase().contains("pingüino") && result.to_lowercase().contains("canción"),
+            "{result}"
+        );
+    }
 }

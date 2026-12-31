@@ -107,6 +107,7 @@ Los modelos y runtime mantienen las licencias y la atribución de sus autores: [
 
 ~~~bash
 python3 scripts/fetch_test_model.py test-models --pair es-en
+python3 scripts/fetch_test_model.py test-models --pair en-es
 export RUSTYTRANSLATE_TEST_TRANSLATION_MODELS="$PWD/test-models"
 cargo test --locked --release --no-default-features --features ci
 cargo fmt --all -- --check
