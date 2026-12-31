@@ -351,9 +351,19 @@ jobs:
           mount="$RUNNER_TEMP/rustytranslate-mounted"
           mkdir -p "$mount"
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
-          trap 'hdiutil detach "$mount" || true' EXIT
+          # macOS DiskImages helpers may briefly hold the read-only volume
+          # after the verified executable exits. Retry normal cleanup, then
+          # detach only this disposable validation mount if still busy.
+          detach_validation_mount() {
+            for attempt in 1 2 3; do
+              if hdiutil detach "$mount"; then return 0; fi
+              sleep 5
+            done
+            hdiutil detach -force "$mount"
+          }
+          trap 'detach_validation_mount || true' EXIT
           env -u ORT_DYLIB_PATH "$mount/RustyTranslate.app/Contents/MacOS/rustytranslate" --self-test --require-translation
-          hdiutil detach "$mount"
+          detach_validation_mount
           trap - EXIT
           test -s "$dmg"
           shasum -a 256 "$dmg" > "$dmg.sha256"
