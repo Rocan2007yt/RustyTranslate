@@ -26,6 +26,7 @@ pub enum BridgeEvent {
     TypedText(String),
     HistoryFilter(String),
     Image(image::RgbaImage),
+    ImageError(String),
     Error(String),
 }
 
@@ -87,9 +88,9 @@ fn dispatch(action: Action, ctx: &egui::Context) -> Result<()> {
             Action::PickImage => {
                 if let Err(e) = result {
                     PICKING.store(false, Ordering::Release);
-                    EVENTS
-                        .lock()
-                        .push_back(BridgeEvent::Error(format!("Selector de imágenes: {e}")));
+                    EVENTS.lock().push_back(BridgeEvent::ImageError(format!(
+                        "Selector de imágenes: {e}"
+                    )));
                 }
             }
             Action::EditText(_, _) => {
@@ -293,7 +294,7 @@ pub fn poll(ctx: &egui::Context) -> Vec<BridgeEvent> {
                     std::thread::spawn(move || {
                         match crate::utils::image::load_image(&path) {
                             Ok(img) => EVENTS.lock().push_back(BridgeEvent::Image(img)),
-                            Err(e) => EVENTS.lock().push_back(BridgeEvent::Error(format!(
+                            Err(e) => EVENTS.lock().push_back(BridgeEvent::ImageError(format!(
                                 "No se pudo abrir la imagen: {e}"
                             ))),
                         }
@@ -304,9 +305,9 @@ pub fn poll(ctx: &egui::Context) -> Vec<BridgeEvent> {
                 } else {
                     PICKING.store(false, Ordering::Release);
                     if value != "cancel" {
-                        EVENTS.lock().push_back(BridgeEvent::Error(
-                            "No se pudo leer la imagen seleccionada (máximo 32 MB).".into(),
-                        ));
+                        EVENTS.lock().push_back(BridgeEvent::ImageError(if value == "too-large" {
+                            "La imagen seleccionada supera 32 MB. Reduce su tamaño y vuelve a intentarlo.".into()
+                        } else { "No se pudo leer la imagen seleccionada. Elige otro archivo local y vuelve a intentarlo.".into() }));
                     }
                     remove_picker_files();
                 }

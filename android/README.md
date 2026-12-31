@@ -21,3 +21,10 @@ texto a la interfaz y realizar la traducción local. El teclado anterior no
 entregaba eventos de texto fiables a winit GameActivity; el nuevo editor no
 depende de esos eventos. No descarga modelos automáticamente: el botón Modelos
 muestra el par necesario cuando falta la descarga inicial.
+
+El OCR admite PNG, JPEG, BMP, TIFF, WebP y GIF (primer fotograma), y respeta
+la orientación EXIF de las fotografías. HEIC/HEIF y AVIF no se decodifican en
+esta versión: exporta esas imágenes como JPEG o PNG antes de elegirlas. Los
+errores se mantienen visibles en la pestaña OCR. El selector limita archivos a
+32 MB; el decodificador limita las dimensiones a 8192 píxeles por lado y aplica
+un presupuesto de 128 MiB para la salida de imagen.

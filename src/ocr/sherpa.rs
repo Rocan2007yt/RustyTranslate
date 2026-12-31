@@ -379,6 +379,19 @@ mod tests {
         assert_eq!(result.text, "Pingüino, año y canción 4827");
         assert!(result.confidence > 0.7);
     }
+    #[cfg(latin_ocr_embedded)]
+    #[test]
+    fn camera_exif_rotation_recognizes_upright_text() {
+        let image = crate::utils::image::load_image_bytes(include_bytes!(
+            "../../tests/fixtures/ocr-exif-rotate.jpg"
+        ))
+        .unwrap();
+        let ocr = SherpaOcr::new(
+            Path::new("nonexistent-ocr-models").into(),
+            crate::settings::OcrSettings::default().into(),
+        );
+        assert_eq!(ocr.recognize(&image).unwrap().text, "ROCAN 4827");
+    }
     #[test]
     fn release_ci_includes_latin_model() {
         if std::env::var_os("CI").is_some() {

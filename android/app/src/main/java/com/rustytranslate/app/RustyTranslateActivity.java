@@ -148,6 +148,7 @@ public class RustyTranslateActivity extends GameActivity {
         new Thread(() -> {
             File part = new File(getFilesDir(), "rustytranslate-image.part");
             File image = new File(getFilesDir(), "rustytranslate-image.input");
+            boolean tooLarge = false;
             try (InputStream input = getContentResolver().openInputStream(uri);
                  FileOutputStream output = new FileOutputStream(part)) {
                 if (input == null) throw new IllegalStateException("Image unavailable");
@@ -156,7 +157,10 @@ public class RustyTranslateActivity extends GameActivity {
                 int count;
                 while ((count = input.read(buffer)) != -1) {
                     total += count;
-                    if (total > MAX_IMAGE_BYTES) throw new IllegalStateException("Image larger than 32 MB");
+                    if (total > MAX_IMAGE_BYTES) {
+                        tooLarge = true;
+                        throw new IllegalStateException("Image larger than 32 MB");
+                    }
                     output.write(buffer, 0, count);
                 }
                 output.getFD().sync();
@@ -165,7 +169,7 @@ public class RustyTranslateActivity extends GameActivity {
             } catch (Exception ex) {
                 part.delete();
                 image.delete();
-                writeStatus("error");
+                writeStatus(tooLarge ? "too-large" : "error");
             }
         }).start();
     }

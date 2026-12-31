@@ -364,6 +364,11 @@ impl TraductorApp {
                     self.mobile_tab = MobileTab::Ocr;
                     self.state.ui_state.write().show_ocr = true;
                 }
+                crate::android_bridge::BridgeEvent::ImageError(e) => {
+                    self.ocr_panel.report_image_error(e);
+                    self.mobile_tab = MobileTab::Ocr;
+                    self.state.ui_state.write().show_ocr = true;
+                }
                 crate::android_bridge::BridgeEvent::Error(e) => self.toast_error(&e),
             }
         }
@@ -1079,6 +1084,48 @@ mod tests {
         );
         for size in sizes {
             render(&mut app, &ctx, size, vec![]);
+        }
+    }
+
+    #[test]
+    fn mobile_unsupported_image_error_remains_visible() {
+        let mut app = TraductorApp::from_settings(AppSettings::default(), vec![]);
+        let ctx = egui::Context::default();
+        let error = crate::utils::image::load_image_bytes(include_bytes!(
+            "../tests/fixtures/ocr-unsupported.avif"
+        ))
+        .unwrap_err()
+        .to_string();
+        app.mobile_tab = MobileTab::Ocr;
+        app.ocr_panel.report_image_error(error.clone());
+        fn visible_text(shape: &egui::Shape, phrase: &str) -> bool {
+            match shape {
+                egui::Shape::Text(text) => text.galley.text().contains(phrase),
+                egui::Shape::Vec(shapes) => shapes.iter().any(|shape| visible_text(shape, phrase)),
+                _ => false,
+            }
+        }
+        for size in [[320.0, 640.0], [360.0, 420.0], [800.0, 360.0]] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(size[0], size[1]),
+                )),
+                ..Default::default()
+            };
+            let frame = ctx.run(input, |ctx| app.render_mobile(ctx));
+            let result = app.ocr_panel.test_results_rect();
+            assert!(
+                frame
+                    .shapes
+                    .iter()
+                    .any(|shape| shape.clip_rect.intersects(result)
+                        && visible_text(&shape.shape, "Formato de imagen no compatible")),
+                "persistent OCR error was not painted at {size:?}"
+            );
+            assert_eq!(app.ocr_panel.test_error(), Some(error.as_str()));
+            let (used, available) = app.mobile_bounds.unwrap();
+            assert!(used.max.y <= available.max.y + 2.0 && result.max.y <= available.max.y + 2.0);
         }
     }
 

@@ -49,6 +49,11 @@ impl OcrPanel {
         }
     }
 
+    pub fn report_image_error(&mut self, message: String) {
+        self.clear();
+        self.error = Some(message);
+    }
+
     fn clear(&mut self) {
         self.image = None;
         self.texture = None;
@@ -274,16 +279,19 @@ impl OcrPanel {
             if ui.button("Elegir imagen").clicked() {
                 #[cfg(target_os = "android")]
                 if let Err(e) = crate::android_bridge::pick_image(ui.ctx()) {
-                    self.error = Some(e.to_string());
+                    self.report_image_error(e.to_string());
                 }
                 #[cfg(not(target_os = "android"))]
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Imágenes", &["png", "jpg", "jpeg", "bmp", "webp"])
+                    .add_filter(
+                        "Imágenes",
+                        &["png", "jpg", "jpeg", "bmp", "tiff", "webp", "gif"],
+                    )
                     .pick_file()
                 {
                     match crate::utils::image::load_image(path) {
                         Ok(img) => self.load_image(img),
-                        Err(e) => self.error = Some(e.to_string()),
+                        Err(e) => self.report_image_error(e.to_string()),
                     }
                 }
             }
