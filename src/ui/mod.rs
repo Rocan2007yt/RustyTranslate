@@ -2,6 +2,7 @@
 
 pub mod components;
 pub mod history_panel;
+pub mod mobile_input;
 pub mod models_panel;
 pub mod ocr_panel;
 pub mod settings_panel;

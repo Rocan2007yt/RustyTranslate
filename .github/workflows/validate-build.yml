@@ -51,8 +51,23 @@ jobs:
           cargo test --locked --release --no-default-features --features ci
       - name: Build Windows binary
         run: cargo build --locked --release --no-default-features --features ci --bin rustytranslate
-      - name: Install Inno Setup
-        run: choco install innosetup -y --no-progress
+      - name: Verify and extract pinned NSIS 3.13
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
+          $suffix = '/project/nsis/NSIS%203/3.13/nsis-3.13.zip'
+          foreach ($hostName in @('downloads.sourceforge.net','pilotfiber.dl.sourceforge.net','deac-ams.dl.sourceforge.net')) {
+            curl.exe --fail --location --retry 2 --max-time 120 "https://$hostName$suffix" --output $archive
+            if ($LASTEXITCODE -eq 0 -and (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -eq 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8') { break }
+            Remove-Item $archive -ErrorAction SilentlyContinue
+          }
+          if (-not (Test-Path $archive)) { throw 'Official NSIS archive download/checksum failed' }
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8') { throw 'NSIS checksum failed' }
+          Expand-Archive $archive "$env:RUNNER_TEMP/nsis" -Force
+          $nsis = Join-Path $env:RUNNER_TEMP 'nsis/nsis-3.13'
+          if (-not (Test-Path "$nsis/Bin/makensis.exe")) { throw 'NSIS executable missing' }
+          "NSIS_ROOT=$nsis" >> $env:GITHUB_ENV
       - name: Package Setup.exe and portable ZIP
         shell: pwsh
         run: |
@@ -64,35 +79,12 @@ jobs:
           Copy-Item README.md windows-payload/
           Copy-Item ort-runtime/* windows-payload/
           Copy-Item assets/licenses windows-payload/ -Recurse
+          Copy-Item "$env:NSIS_ROOT/COPYING" windows-payload/licenses/NSIS-COPYING.txt
           Get-ChildItem target/release -Filter '*.dll' | Where-Object Name -ne 'rustytranslate.dll' | Copy-Item -Destination windows-payload/
           'VALIDATION ONLY: local inference requires installed translation models; OCR models are bundled.' | Set-Content windows-payload/VALIDATION.txt
           Compress-Archive -Path 'windows-payload/*' -DestinationPath "dist/$pkg-portable.zip" -Force
-          @'
-          #define AppName "RustyTranslate"
-          [Setup]
-          AppId=com.rustytranslate.validation
-          AppName={#AppName} Validation
-          AppVersion={#AppVersion}
-          AppPublisher=ROCANSTUDIO
-          DefaultDirName={localappdata}\Programs\RustyTranslate Validation
-          DefaultGroupName=RustyTranslate Validation
-          PrivilegesRequired=lowest
-          ArchitecturesAllowed=x64compatible
-          ArchitecturesInstallIn64BitMode=x64compatible
-          SetupIconFile=assets\icons\rustytranslate.ico
-          UninstallDisplayIcon={app}\rustytranslate.exe
-          OutputDir=dist
-          Compression=lzma2
-          SolidCompression=yes
-          [Files]
-          Source: "windows-payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-          [Icons]
-          Name: "{group}\RustyTranslate Validation"; Filename: "{app}\rustytranslate.exe"
-          '@ | Set-Content windows-ci.iss -Encoding UTF8
-          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source }
-          & $iscc "/DAppVersion=$version" "/F$pkg-Setup" windows-ci.iss
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup exit $LASTEXITCODE" }
+          & "$env:NSIS_ROOT/Bin/makensis.exe" /NOCD "/DVERSION=$version" "/DOUTFILE=dist/$pkg-Setup.exe" scripts/windows-installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "NSIS compiler exit $LASTEXITCODE" }
           if (-not (Test-Path "dist/$pkg-Setup.exe")) { throw 'Setup.exe missing' }
           Expand-Archive "dist/$pkg-portable.zip" -DestinationPath "$env:RUNNER_TEMP\rustytranslate-portable" -Force
           if (-not (Test-Path "$env:RUNNER_TEMP\rustytranslate-portable\rustytranslate.exe") -or -not (Test-Path "$env:RUNNER_TEMP\rustytranslate-portable\onnxruntime.dll")) { throw 'Portable ZIP missing exe or runtime' }
@@ -104,19 +96,23 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $setup = Get-ChildItem dist/*-Setup.exe | Select-Object -First 1
-          $log = Join-Path $env:RUNNER_TEMP 'rustytranslate-setup.log'
-          $p = Start-Process $setup.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/LOG=""$log""") -PassThru -Wait
-          if ($p.ExitCode -ne 0) { Get-Content $log -Tail 80; throw "Setup failed: $($p.ExitCode)" }
-          $appdir = Join-Path $env:LOCALAPPDATA 'Programs\RustyTranslate Validation'
+          $p = Start-Process $setup.FullName -ArgumentList '/S' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Setup failed: $($p.ExitCode)" }
+          $appdir = Join-Path $env:LOCALAPPDATA 'Programs\RustyTranslate Validation NSIS'
           $exe = Join-Path $appdir 'rustytranslate.exe'
           if (-not (Test-Path $exe) -or -not (Test-Path (Join-Path $appdir 'onnxruntime.dll'))) { throw 'App or runtime not installed' }
           Remove-Item Env:ORT_DYLIB_PATH -ErrorAction SilentlyContinue
           & $exe --self-test --require-translation
           if ($LASTEXITCODE -ne 0) { throw 'Installed executable self-test failed' }
-          $unins = Join-Path $appdir 'unins000.exe'
-          $u = Start-Process $unins -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -PassThru -Wait
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'RustyTranslate Validation NSIS/RustyTranslate Validation NSIS.lnk'
+          if (-not (Test-Path $shortcut)) { throw 'Start menu shortcut missing' }
+          $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.rustytranslate.validation.nsis'
+          if (-not (Test-Path $uninstallKey)) { throw 'Uninstall registration missing' }
+          $unins = Join-Path $appdir 'Uninstall.exe'
+          $u = Start-Process $unins -ArgumentList '/S' -PassThru -Wait
           if ($u.ExitCode -ne 0) { throw "Uninstall failed: $($u.ExitCode)" }
-          if (Test-Path $exe) { throw 'App still installed' }
+          for ($i=0; $i -lt 15 -and ((Test-Path $exe) -or (Test-Path $shortcut) -or (Test-Path $uninstallKey)); $i++) { Start-Sleep -Seconds 1 }
+          if ((Test-Path $exe) -or (Test-Path $shortcut) -or (Test-Path $uninstallKey)) { throw 'App installation not fully removed' }
       - uses: actions/upload-artifact@v6
         with:
           name: windows-x64-setup-validation
@@ -140,7 +136,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config build-essential libgtk-3-dev libssl-dev libdbus-1-dev libasound2-dev libudev-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-shape0-dev libxcb-xfixes0-dev libxi-dev libxrandr-dev libwayland-dev libgl1-mesa-dev libvulkan1 mesa-vulkan-drivers desktop-file-utils dpkg-dev patchelf libfuse2 imagemagick
+          sudo apt-get install -y pkg-config build-essential libgtk-3-dev libssl-dev libdbus-1-dev libasound2-dev libudev-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-shape0-dev libxcb-xfixes0-dev libxi-dev libxrandr-dev libwayland-dev libgl1-mesa-dev libvulkan1 mesa-vulkan-drivers desktop-file-utils dpkg-dev patchelf libfuse2 imagemagick xvfb xauth xdotool
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -193,6 +189,36 @@ jobs:
           dpkg-deb -x "dist/rustytranslate-v${version}-linux-x64-validation.deb" "$RUNNER_TEMP/deb-extracted"
           # No network access, and use only the runtime bundled in the DEB payload.
           sudo -E unshare --net env -u ORT_DYLIB_PATH RUSTYTRANSLATE_TEST_TRANSLATION_MODELS="$RUNNER_TEMP/model-fixtures" "$RUNNER_TEMP/deb-extracted/usr/bin/rustytranslate" --self-test --require-translation
+      - name: Smoke actual Linux desktop window
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gui-data" "$RUNNER_TEMP/gui-runtime" "$RUNNER_TEMP/gui-models"
+          chmod 700 "$RUNNER_TEMP/gui-runtime"
+          ln -s "$RUNNER_TEMP/model-fixtures" "$RUNNER_TEMP/gui-models/translation"
+          export RUSTYTRANSLATE_DATA_DIR="$RUNNER_TEMP/gui-data"
+          export RUSTYTRANSLATE_MODELS_DIR="$RUNNER_TEMP/gui-models"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/gui-runtime"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export WGPU_BACKEND=vulkan
+          export TEST_EXEC="$RUNNER_TEMP/deb-extracted/usr/bin/rustytranslate"
+          timeout 45s xvfb-run -a bash -c '
+            set -euo pipefail
+            env -u ORT_DYLIB_PATH "$TEST_EXEC" > "$RUNNER_TEMP/gui-smoke.log" 2>&1 &
+            app=$!
+            trap "kill $app 2>/dev/null || true" EXIT
+            window=""
+            for attempt in $(seq 1 25); do
+              window=$(xdotool search --onlyvisible --name RustyTranslate 2>/dev/null | head -n1 || true)
+              if [[ -n "$window" ]]; then break; fi
+              kill -0 "$app" || { cat "$RUNNER_TEMP/gui-smoke.log"; exit 1; }
+              sleep 1
+            done
+            [[ -n "$window" ]] || { cat "$RUNNER_TEMP/gui-smoke.log"; exit 1; }
+            xdotool getwindowname "$window"
+            sleep 3
+            kill -0 "$app"
+          '
       - uses: actions/upload-artifact@v6
         with:
           name: linux-x64-deb-validation
@@ -392,7 +418,7 @@ jobs:
           gradle-version: '8.11.1'
       - name: Assemble signed debug APK
         working-directory: android
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon assembleDebug assembleValidation
       - name: Verify APK signature, package and native binary
         run: |
           APK=android/app/build/outputs/apk/debug/app-debug.apk
@@ -401,7 +427,11 @@ jobs:
           "$TOOLS/apksigner" verify --verbose --print-certs "$APK"
           "$TOOLS/aapt" dump badging "$APK" > apk-badging.txt
           cat apk-badging.txt
+          VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
+          VERSION_CODE=$(sed -nE 's/^[[:space:]]*versionCode ([0-9]+).*/\1/p' android/app/build.gradle | head -n1)
+          test -n "$VERSION" && test -n "$VERSION_CODE"
           grep "package: name='com.rustytranslate.app'" apk-badging.txt
+          grep "versionCode='$VERSION_CODE' versionName='$VERSION'" apk-badging.txt
           grep "native-code: 'arm64-v8a'" apk-badging.txt
           grep "launchable-activity: name='com.rustytranslate.app.RustyTranslateActivity'" apk-badging.txt
           unzip -t "$APK"
@@ -409,14 +439,39 @@ jobs:
           readelf -h "$RUNNER_TEMP/ort-android.so" | grep 'Machine:.*AArch64'
           unzip -p "$APK" lib/arm64-v8a/librustytranslate.so > "$RUNNER_TEMP/rustytranslate-apk.so"
           readelf -h "$RUNNER_TEMP/rustytranslate-apk.so" | grep 'Machine:.*AArch64'
-          VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
-          test -n "$VERSION"
           mkdir -p dist/android
           cp "$APK" "dist/android/rustytranslate-v${VERSION}-android-arm64-debug-validation.apk"
+          TEST_APK=android/app/build/outputs/apk/validation/app-validation.apk
+          test -s "$TEST_APK"
+          "$TOOLS/apksigner" verify --verbose "$TEST_APK"
+          "$TOOLS/aapt" dump badging "$TEST_APK" > pruebas-badging.txt
+          grep "package: name='com.rustytranslate.app.validation'" pruebas-badging.txt
+          grep "versionName='${VERSION}-pruebas'" pruebas-badging.txt
+          grep "application-label:'RustyTranslate Pruebas'" pruebas-badging.txt
+          grep "launchable-activity: name='com.rustytranslate.app.RustyTranslateActivity'" pruebas-badging.txt
+          python3 - "$APK" "$TEST_APK" <<'PY'
+          import sys, zipfile, hashlib
+          with zipfile.ZipFile(sys.argv[1]) as normal, zipfile.ZipFile(sys.argv[2]) as validation:
+              def native_payload(z):
+                  return {p:hashlib.sha256(z.read(p)).hexdigest() for p in z.namelist() if p.startswith("lib/arm64-v8a/") and p.endswith(".so")}
+              assert native_payload(normal) == native_payload(validation)
+              assert "lib/arm64-v8a/librustytranslate.so" in native_payload(normal)
+              assert "lib/arm64-v8a/libonnxruntime.so" in native_payload(normal)
+              # Both variants are built from the same Java sources and native payload.
+              print("Native Rust and ONNX libraries byte-identical across normal and side-by-side APKs")
+          PY
+          mkdir -p dist/android-pruebas
+          cp "$TEST_APK" "dist/android-pruebas/rustytranslate-v${VERSION}-android-arm64-PRUEBAS.apk"
           echo 'Validation only: debug-signed; native inference runtime bundled; no Android device runtime tested.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
         with:
           name: android-arm64-apk-validation
           path: dist/android/*.apk
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v6
+        with:
+          name: android-arm64-pruebas-side-by-side
+          path: dist/android-pruebas/*.apk
           if-no-files-found: error
           retention-days: 14

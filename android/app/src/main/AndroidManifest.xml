@@ -4,7 +4,7 @@
     <!-- Used only when the user explicitly downloads offline translation models. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <application
-        android:label="RustyTranslate"
+        android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/Theme.AppCompat.NoActionBar"
@@ -14,7 +14,8 @@
             android:name=".RustyTranslateActivity"
             android:exported="true"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode|density"
-            android:screenOrientation="unspecified">
+            android:screenOrientation="unspecified"
+            android:windowSoftInputMode="adjustResize">
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="rustytranslate" />

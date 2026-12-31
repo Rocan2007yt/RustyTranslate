@@ -21,6 +21,116 @@ impl HistoryPanel {
         }
     }
 
+    pub fn show_mobile(&mut self, ui: &mut Ui, state: &AppState) {
+        ui.horizontal(|ui| {
+            ui.heading("Historial");
+            ui.small(format!("{} registros", state.history.read().len()));
+        });
+        ui.horizontal(|ui| {
+            if ui.button("Limpiar").clicked() {
+                self.clear_confirmation = true;
+            }
+            if self.selected.is_some() && ui.button("Volver").clicked() {
+                self.selected = None;
+            }
+            #[cfg(target_os = "android")]
+            if ui.button("Buscar").clicked() {
+                if let Err(e) =
+                    crate::android_bridge::edit_history_filter(ui.ctx(), self.filter_text.clone())
+                {
+                    self.status = Some(e.to_string());
+                }
+            }
+        });
+        #[cfg(not(target_os = "android"))]
+        ui.text_edit_singleline(&mut self.filter_text);
+        if !self.filter_text.is_empty() && ui.button("Quitar filtro").clicked() {
+            self.filter_text.clear();
+        }
+        if self.clear_confirmation {
+            ui.label("¿Eliminar el historial?");
+            ui.horizontal(|ui| {
+                if ui.button("Confirmar").clicked() {
+                    state.history.write().clear();
+                    state.ui_state.write().history_changed = true;
+                    self.selected = None;
+                    self.clear_confirmation = false;
+                }
+                if ui.button("Cancelar").clicked() {
+                    self.clear_confirmation = false;
+                }
+            });
+        }
+        if let Some(status) = &self.status {
+            ui.small(status);
+        }
+        let filter = self.filter_text.to_lowercase();
+        let records: Vec<_> = state
+            .history
+            .read()
+            .iter()
+            .filter(|r| {
+                r.source_text.to_lowercase().contains(&filter)
+                    || r.translated_text.to_lowercase().contains(&filter)
+            })
+            .cloned()
+            .collect();
+        if let Some(record) = records.iter().find(|r| Some(r.id) == self.selected) {
+            if ui.button("Copiar traducción").clicked() {
+                #[cfg(target_os = "android")]
+                if let Err(e) =
+                    crate::android_bridge::copy_clipboard(ui.ctx(), record.translated_text.clone())
+                {
+                    self.status = Some(e.to_string());
+                }
+                #[cfg(not(target_os = "android"))]
+                ui.ctx().copy_text(record.translated_text.clone());
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("mobile_history_detail")
+                .max_height(ui.available_height().max(20.0))
+                .show(ui, |ui| {
+                    ui.strong("Original");
+                    ui.label(&record.source_text);
+                    ui.separator();
+                    ui.strong("Traducción");
+                    ui.label(&record.translated_text);
+                });
+        } else {
+            self.selected = None;
+            egui::ScrollArea::vertical()
+                .id_salt("mobile_history_list")
+                .max_height(ui.available_height().max(20.0))
+                .show(ui, |ui| {
+                    for record in &records {
+                        if ui
+                            .selectable_label(
+                                false,
+                                format!(
+                                    "{} → {} · {}",
+                                    record.source_lang.code(),
+                                    record.target_lang.code(),
+                                    preview(&record.source_text)
+                                ),
+                            )
+                            .clicked()
+                        {
+                            self.selected = Some(record.id);
+                        }
+                        ui.separator();
+                    }
+                    if records.is_empty() {
+                        ui.weak("No hay traducciones guardadas.");
+                    }
+                });
+        }
+    }
+
+    pub fn set_mobile_filter(&mut self, filter: String) {
+        self.filter_text = filter;
+        self.selected = None;
+    }
+
     pub fn show(&mut self, ui: &mut Ui, state: &AppState) {
         ui.heading("📜 Historial de Traducciones");
         ui.separator();

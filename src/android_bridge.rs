@@ -18,9 +18,13 @@ static APP: Mutex<Option<AndroidApp>> = Mutex::new(None);
 static EVENTS: Mutex<VecDeque<BridgeEvent>> = Mutex::new(VecDeque::new());
 static PICKING: AtomicBool = AtomicBool::new(false);
 static CLIPBOARD: AtomicBool = AtomicBool::new(false);
+static EDITING: AtomicBool = AtomicBool::new(false);
+static FILTERING: AtomicBool = AtomicBool::new(false);
 
 pub enum BridgeEvent {
     Clipboard(String),
+    TypedText(String),
+    HistoryFilter(String),
     Image(image::RgbaImage),
     Error(String),
 }
@@ -30,6 +34,7 @@ pub fn setup(app: AndroidApp) {
     EVENTS.lock().clear();
     PICKING.store(false, Ordering::Release);
     CLIPBOARD.store(false, Ordering::Release);
+    EDITING.store(false, Ordering::Release);
     remove_picker_files();
 }
 pub fn clear() {
@@ -55,6 +60,8 @@ enum Action {
     PickImage,
     ReadClipboard,
     CopyClipboard(String),
+    EditText(String, bool),
+    TakeText,
 }
 
 fn dispatch(action: Action, ctx: &egui::Context) -> Result<()> {
@@ -85,6 +92,15 @@ fn dispatch(action: Action, ctx: &egui::Context) -> Result<()> {
                         .push_back(BridgeEvent::Error(format!("Selector de imágenes: {e}")));
                 }
             }
+            Action::EditText(_, _) => {
+                if let Err(e) = result {
+                    EDITING.store(false, Ordering::Release);
+                    EVENTS
+                        .lock()
+                        .push_back(BridgeEvent::Error(format!("Editor de texto: {e}")));
+                }
+            }
+            Action::TakeText => {}
             Action::CopyClipboard(_) => {
                 if let Err(e) = result {
                     EVENTS
@@ -127,6 +143,41 @@ fn invoke(app: &AndroidApp, action: &Action) -> jni::errors::Result<Option<Strin
                 let text = value.mutf8_chars(env)?.to_str().into_owned();
                 Ok(Some(text))
             }
+            Action::EditText(initial, filter) => {
+                let text = JString::from_str(env, initial)?;
+                let title = JString::from_str(
+                    env,
+                    if *filter {
+                        "Buscar en historial"
+                    } else {
+                        "Texto original"
+                    },
+                )?;
+                let action = JString::from_str(env, if *filter { "Buscar" } else { "Traducir" })?;
+                env.call_method(
+                    activity.as_ref(),
+                    jni_str!("editTranslationText"),
+                    jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+                    &[(&text).into(), (&title).into(), (&action).into()],
+                )?;
+                Ok(None)
+            }
+            Action::TakeText => {
+                let result = env
+                    .call_method(
+                        activity.as_ref(),
+                        jni_str!("takeTranslationText"),
+                        jni_sig!("()Ljava/lang/String;"),
+                        &[],
+                    )?
+                    .l()?;
+                if result.is_null() {
+                    return Ok(None);
+                }
+                let value = env.cast_local::<JString>(result)?;
+                let text = value.mutf8_chars(env)?.to_str().into_owned();
+                Ok(Some(text))
+            }
             Action::CopyClipboard(text) => {
                 let text = JString::from_str(env, text)?;
                 env.call_method(
@@ -166,7 +217,71 @@ pub fn copy_clipboard(ctx: &egui::Context, text: String) -> Result<()> {
     dispatch(Action::CopyClipboard(text), ctx)
 }
 
+/// Open a genuine platform editor instead of relying on unsupported winit IME commits.
+pub fn edit_text(ctx: &egui::Context, initial: String) -> Result<()> {
+    open_editor(ctx, initial, false)
+}
+pub fn edit_history_filter(ctx: &egui::Context, initial: String) -> Result<()> {
+    open_editor(ctx, initial, true)
+}
+fn open_editor(ctx: &egui::Context, initial: String, filter: bool) -> Result<()> {
+    if EDITING.swap(true, Ordering::AcqRel) {
+        return Ok(());
+    }
+    FILTERING.store(filter, Ordering::Release);
+    if let Err(e) = dispatch(Action::EditText(initial, filter), ctx) {
+        EDITING.store(false, Ordering::Release);
+        return Err(e);
+    }
+    Ok(())
+}
+
+pub fn editor_active() -> bool {
+    EDITING.load(Ordering::Acquire)
+}
+
+fn poll_editor(ctx: &egui::Context) {
+    if !EDITING.load(Ordering::Acquire) {
+        return;
+    }
+    // Only the mailbox is read from the render thread; all actual Android UI
+    // work is scheduled on the Java main thread. This is a short atomic read.
+    let app = APP.lock().clone();
+    if let Some(app) = app {
+        match invoke(&app, &Action::TakeText) {
+            Ok(Some(value)) => {
+                EDITING.store(false, Ordering::Release);
+                use crate::ui::mobile_input::{decode_editor_reply, EditorReply};
+                match decode_editor_reply(&value) {
+                    EditorReply::Text(text) => {
+                        EVENTS
+                            .lock()
+                            .push_back(if FILTERING.load(Ordering::Acquire) {
+                                BridgeEvent::HistoryFilter(text)
+                            } else {
+                                BridgeEvent::TypedText(text)
+                            })
+                    }
+                    EditorReply::Cancelled => {}
+                    EditorReply::Invalid => EVENTS
+                        .lock()
+                        .push_back(BridgeEvent::Error("Respuesta del editor no válida".into())),
+                }
+                ctx.request_repaint();
+            }
+            Ok(None) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+            Err(e) => {
+                EDITING.store(false, Ordering::Release);
+                EVENTS
+                    .lock()
+                    .push_back(BridgeEvent::Error(format!("Lectura del editor: {e}")));
+            }
+        }
+    }
+}
+
 pub fn poll(ctx: &egui::Context) -> Vec<BridgeEvent> {
+    poll_editor(ctx);
     if PICKING.load(Ordering::Acquire) {
         if let Some(dir) = files() {
             let status = dir.join("rustytranslate-picker-status");

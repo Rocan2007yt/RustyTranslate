@@ -79,6 +79,16 @@ pub enum SourceType {
     Camera,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+enum MobileTab {
+    #[default]
+    Translate,
+    Ocr,
+    History,
+    Settings,
+    Models,
+}
+
 /// Aplicación principal
 pub struct TraductorApp {
     state: AppState,
@@ -88,6 +98,9 @@ pub struct TraductorApp {
     settings_panel: SettingsPanel,
     history_panel: HistoryPanel,
     models_panel: ModelsPanel,
+    mobile_tab: MobileTab,
+    #[cfg(test)]
+    mobile_bounds: Option<(egui::Rect, egui::Rect)>,
     #[cfg(feature = "global-hotkeys")]
     hotkeys: Option<(
         crate::utils::shortcuts::HotkeyManager,
@@ -160,6 +173,9 @@ impl TraductorApp {
             settings_panel,
             history_panel,
             models_panel: ModelsPanel::default(),
+            mobile_tab: MobileTab::Translate,
+            #[cfg(test)]
+            mobile_bounds: None,
             #[cfg(feature = "global-hotkeys")]
             hotkeys: None,
         }
@@ -331,14 +347,21 @@ impl TraductorApp {
         for event in crate::android_bridge::poll(ctx) {
             match event {
                 crate::android_bridge::BridgeEvent::Clipboard(text) if !text.trim().is_empty() => {
-                    self.translator_panel.set_text(text, SourceType::Clipboard);
-                    self.state.ui_state.write().show_translator = true;
+                    self.accept_mobile_text(text, SourceType::Clipboard);
+                }
+                crate::android_bridge::BridgeEvent::TypedText(text) => {
+                    self.accept_mobile_text(text, SourceType::Text);
+                }
+                crate::android_bridge::BridgeEvent::HistoryFilter(text) => {
+                    self.history_panel.set_mobile_filter(text);
+                    self.mobile_tab = MobileTab::History;
                 }
                 crate::android_bridge::BridgeEvent::Clipboard(_) => {
                     self.toast_info("El portapapeles no contiene texto.")
                 }
                 crate::android_bridge::BridgeEvent::Image(img) => {
                     self.ocr_panel.load_image(img);
+                    self.mobile_tab = MobileTab::Ocr;
                     self.state.ui_state.write().show_ocr = true;
                 }
                 crate::android_bridge::BridgeEvent::Error(e) => self.toast_error(&e),
@@ -351,15 +374,28 @@ impl TraductorApp {
             crate::settings::Theme::System => egui::ThemePreference::System,
         });
         let ui_settings = self.state.settings.read().ui.clone();
+        let font_cap = if cfg!(target_os = "android") || ctx.screen_rect().width() < 600.0 {
+            16.0
+        } else {
+            24.0
+        };
         ctx.style_mut(|style| {
             for text_style in [egui::TextStyle::Body, egui::TextStyle::Button] {
                 if let Some(font) = style.text_styles.get_mut(&text_style) {
-                    font.size = ui_settings.font_size.clamp(10.0, 24.0);
+                    font.size = ui_settings.font_size.clamp(10.0, font_cap);
                 }
             }
             style.animation_time = if ui_settings.animations { 0.12 } else { 0.0 };
         });
         self.state.toasts.lock().show(ctx);
+
+        // Android always uses the mobile layout, including landscape.
+        // Narrow desktop windows use the same adaptive panels and enter text via egui.
+        if cfg!(target_os = "android") || ctx.screen_rect().width() < 600.0 {
+            self.render_mobile(ctx);
+            self.flush_ui_state(ctx);
+            return;
+        }
 
         // Menú superior
         egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
@@ -577,6 +613,95 @@ impl TraductorApp {
             }
         });
 
+        self.flush_ui_state(ctx);
+    }
+
+    fn accept_mobile_text(&mut self, text: String, kind: SourceType) {
+        self.translator_panel.set_text(text, kind);
+        self.mobile_tab = MobileTab::Translate;
+        self.state.ui_state.write().show_translator = true;
+    }
+
+    fn render_mobile(&mut self, ctx: &Context) {
+        self.models_panel.poll();
+        let small = ctx.screen_rect().height() < 420.0;
+        egui::TopBottomPanel::top("mobile_header")
+            .exact_height(if small { 30.0 } else { 38.0 })
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong("RustyTranslate");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .button(if self.mobile_tab == MobileTab::Models {
+                                "Volver"
+                            } else {
+                                "Modelos"
+                            })
+                            .clicked()
+                        {
+                            if self.mobile_tab == MobileTab::Models {
+                                self.mobile_tab = MobileTab::Translate;
+                            } else {
+                                self.models_panel.select_for_current(&self.state);
+                                self.mobile_tab = MobileTab::Models;
+                            }
+                        }
+                    });
+                });
+            });
+        egui::TopBottomPanel::bottom("mobile_navigation")
+            .exact_height(if small { 34.0 } else { 44.0 })
+            .show(ctx, |ui| {
+                ui.columns(4, |cols| {
+                    for (col, (tab, label)) in cols.iter_mut().zip([
+                        (MobileTab::Translate, "Traducir"),
+                        (MobileTab::Ocr, "OCR"),
+                        (MobileTab::History, "Historial"),
+                        (MobileTab::Settings, "Ajustes"),
+                    ]) {
+                        if col
+                            .add_sized(
+                                [col.available_width(), if small { 27.0 } else { 34.0 }],
+                                egui::Button::new(label).selected(self.mobile_tab == tab),
+                            )
+                            .clicked()
+                        {
+                            self.mobile_tab = tab;
+                        }
+                    }
+                });
+            });
+        egui::CentralPanel::default().show(ctx, |ui| {
+            // No page-level ScrollArea. Each screen reserves space for its
+            // controls and scrolls only text results / record lists.
+            match self.mobile_tab {
+                MobileTab::Translate => {
+                    if self.translator_panel.show_mobile(ui, &self.state) {
+                        self.models_panel.select_for_current(&self.state);
+                        self.mobile_tab = MobileTab::Models;
+                    }
+                }
+                MobileTab::Ocr => self.ocr_panel.show_mobile(ui, &self.state),
+                MobileTab::History => self.history_panel.show_mobile(ui, &self.state),
+                MobileTab::Settings => {
+                    if self.settings_panel.show_mobile(ui, &self.state) {
+                        self.models_panel.select_for_current(&self.state);
+                        self.mobile_tab = MobileTab::Models;
+                    }
+                }
+                MobileTab::Models => self.models_panel.show_mobile(ui, &self.state),
+            }
+            if self.models_panel.take_installed() {
+                self.translator_panel.retry();
+            }
+            #[cfg(test)]
+            {
+                self.mobile_bounds = Some((ui.min_rect(), ui.max_rect()));
+            }
+        });
+    }
+
+    fn flush_ui_state(&mut self, ctx: &Context) {
         // Guardar configuración si cambió
         let (settings_changed, needs_repaint, engines_changed, history_changed) = {
             let mut state = self.state.ui_state.write();
@@ -769,5 +894,116 @@ mod tests {
             rx.recv_timeout(std::time::Duration::from_secs(30)).is_ok(),
             "initial GUI frame blocked"
         );
+    }
+    fn test_frame(app: &mut TraductorApp, ctx: &Context, size: [f32; 2], events: Vec<egui::Event>) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(size[0], size[1]),
+            )),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.render(ctx));
+    }
+
+    #[test]
+    fn mobile_portrait_keyboard_and_landscape_tabs_fit() {
+        let mut app = TraductorApp::from_settings(AppSettings::default(), vec![]);
+        let ctx = egui::Context::default();
+        for size in [
+            [360.0, 800.0],
+            [320.0, 640.0],
+            [360.0, 420.0],
+            [800.0, 360.0],
+        ] {
+            // Landscape falls under the mobile route on Android; exercise that
+            // route directly on a desktop test build to avoid its desktop branch.
+            for tab in [
+                MobileTab::Translate,
+                MobileTab::Ocr,
+                MobileTab::History,
+                MobileTab::Settings,
+                MobileTab::Models,
+            ] {
+                app.mobile_tab = tab;
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(size[0], size[1]),
+                    )),
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| app.render_mobile(ctx));
+                let (used, available) = app.mobile_bounds.unwrap();
+                assert!(
+                    used.max.y <= available.max.y + 2.0,
+                    "{tab:?} at {size:?}: used {used:?}, available {available:?}"
+                );
+                assert!(
+                    used.max.x <= available.max.x + 2.0,
+                    "{tab:?} width overflow at {size:?}: {used:?} / {available:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mobile_native_commit_and_egui_text_events_update_source() {
+        let mut app = TraductorApp::from_settings(AppSettings::default(), vec![]);
+        let ctx = egui::Context::default();
+        app.accept_mobile_text("Pingüino, año y canción".into(), SourceType::Text);
+        test_frame(&mut app, &ctx, [360.0, 800.0], vec![]);
+        assert_eq!(
+            app.translator_panel.source_text(),
+            "Pingüino, año y canción"
+        );
+        // Clearing and ordinary egui keyboard events on the desktop/narrow
+        // fallback also reach the identical source state.
+        app.accept_mobile_text(String::new(), SourceType::Text);
+        test_frame(&mut app, &ctx, [360.0, 420.0], vec![]);
+        ctx.memory_mut(|m| m.request_focus(egui::Id::new("mobile-source")));
+        test_frame(
+            &mut app,
+            &ctx,
+            [360.0, 420.0],
+            vec![egui::Event::Text("Hola mundo".into())],
+        );
+        assert_eq!(app.translator_panel.source_text(), "Hola mundo");
+    }
+    #[test]
+    fn mobile_committed_text_survives_explicit_missing_model_error() {
+        let mut settings = AppSettings::default();
+        settings.translation.source_lang = Language::Spanish;
+        settings.translation.target_lang = Language::English;
+        let mut app = TraductorApp::from_settings(settings.clone(), vec![]);
+        let empty =
+            std::env::temp_dir().join(format!("rustytranslate-mobile-{}", uuid::Uuid::new_v4()));
+        let manager = std::sync::Arc::new(ModelManager::new(
+            empty.join("translation"),
+            empty.join("ocr"),
+        ));
+        app.state.model_manager = manager.clone();
+        app.state.translator = std::sync::Arc::new(Translator::new(
+            settings.translation,
+            manager,
+            TranslationCache::new(32),
+        ));
+        let ctx = egui::Context::default();
+        app.accept_mobile_text("Hola mundo, pingüino".into(), SourceType::Text);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            test_frame(&mut app, &ctx, [360.0, 420.0], vec![]);
+            if let Some(error) = app.translator_panel.mobile_error() {
+                assert!(error.to_lowercase().contains("modelo"), "{error}");
+                assert_eq!(app.translator_panel.source_text(), "Hola mundo, pingüino");
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "No apareció el error de modelo faltante"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
     }
 }

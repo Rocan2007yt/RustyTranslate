@@ -9,6 +9,7 @@ use egui::Ui;
 pub struct SettingsPanel {
     temp_settings: AppSettings,
     was_open: bool,
+    mobile_page: usize,
 }
 
 impl SettingsPanel {
@@ -16,7 +17,120 @@ impl SettingsPanel {
         Self {
             temp_settings: AppSettings::default(),
             was_open: false,
+            mobile_page: 0,
         }
+    }
+
+    pub fn show_mobile(&mut self, ui: &mut Ui, state: &AppState) -> bool {
+        ui.heading("Ajustes");
+        ui.horizontal(|ui| {
+            for (idx, label) in ["Interfaz", "OCR", "Traductor"].into_iter().enumerate() {
+                if ui
+                    .selectable_label(self.mobile_page == idx, label)
+                    .clicked()
+                {
+                    self.mobile_page = idx;
+                }
+            }
+        });
+        ui.separator();
+        let mut settings = state.settings.read().clone();
+        let mut changed = false;
+        let mut engines = false;
+        let mut open_models = false;
+        match self.mobile_page {
+            0 => {
+                ui.label("Tema");
+                egui::ComboBox::from_id_salt("mobile_theme")
+                    .selected_text(match settings.ui.theme {
+                        Theme::Light => "Claro",
+                        Theme::Dark => "Oscuro",
+                        Theme::System => "Sistema",
+                    })
+                    .show_ui(ui, |ui| {
+                        for (theme, label) in [
+                            (Theme::Light, "Claro"),
+                            (Theme::Dark, "Oscuro"),
+                            (Theme::System, "Sistema"),
+                        ] {
+                            changed |= ui
+                                .selectable_value(&mut settings.ui.theme, theme, label)
+                                .changed();
+                        }
+                    });
+                changed |= ui
+                    .add(egui::Slider::new(&mut settings.ui.font_size, 10.0..=16.0).text("Fuente"))
+                    .changed();
+                changed |= ui
+                    .checkbox(&mut settings.ui.animations, "Animaciones")
+                    .changed();
+            }
+            1 => {
+                ui.label("Reconocimiento OCR");
+                egui::ComboBox::from_id_salt("mobile_ocr_script")
+                    .selected_text(if settings.ocr.language.as_deref() == Some("zh") {
+                        "Chino"
+                    } else {
+                        "Latino / español"
+                    })
+                    .show_ui(ui, |ui| {
+                        engines |= ui
+                            .selectable_value(&mut settings.ocr.language, None, "Latino / español")
+                            .changed();
+                        engines |= ui
+                            .selectable_value(
+                                &mut settings.ocr.language,
+                                Some("zh".into()),
+                                "Chino",
+                            )
+                            .changed();
+                    });
+                engines |= ui
+                    .add(
+                        egui::Slider::new(&mut settings.ocr.detection_threshold, 0.0..=1.0)
+                            .text("Detección"),
+                    )
+                    .changed();
+                engines |= ui
+                    .add(
+                        egui::Slider::new(&mut settings.ocr.recognition_threshold, 0.0..=1.0)
+                            .text("Confianza"),
+                    )
+                    .changed();
+                ui.small("Procesamiento local");
+            }
+            _ => {
+                engines |= ui
+                    .checkbox(&mut settings.translation.cache_enabled, "Caché local")
+                    .changed();
+                changed |= ui
+                    .checkbox(&mut settings.translation.auto_detect, "Detectar idioma")
+                    .changed();
+                if changed {
+                    if settings.translation.auto_detect {
+                        settings.translation.source_lang = Language::Auto;
+                    } else if settings.translation.source_lang == Language::Auto {
+                        settings.translation.source_lang = Language::Spanish;
+                    }
+                }
+                if ui.button("Gestionar modelos offline").clicked() {
+                    open_models = true;
+                }
+                ui.small(
+                    "Los modelos se descargan una vez. Tus textos se traducen en el dispositivo.",
+                );
+            }
+        }
+        if changed || engines {
+            *state.settings.write() = settings.clone();
+            if engines {
+                state.translator.update_settings(settings.translation);
+            }
+            let mut u = state.ui_state.write();
+            u.settings_changed = true;
+            u.engines_changed = engines;
+        }
+        open_models
     }
 
     pub fn show(&mut self, ui: &mut Ui, state: &AppState, open: &mut bool) {

@@ -135,31 +135,7 @@ impl OcrPanel {
             }
         }
 
-        // Separate success/error handling resets the active job in both cases.
-        let received = self
-            .active
-            .as_ref()
-            .and_then(|(generation, rx)| match rx.try_recv() {
-                Ok(result) => Some((*generation, result)),
-                Err(TryRecvError::Disconnected) => {
-                    Some((*generation, Err("El motor OCR se detuvo".into())))
-                }
-                Err(TryRecvError::Empty) => None,
-            });
-        if let Some((generation, result)) = received {
-            self.active = None;
-            if generation == self.generation {
-                match result {
-                    Ok(recognition) => {
-                        if let Ok(record) = &recognition.translation {
-                            state.record_translation(record.clone());
-                        }
-                        self.result = Some(recognition);
-                    }
-                    Err(e) => self.error = Some(e),
-                }
-            }
-        }
+        self.poll_result(state);
 
         if let Some(img) = &self.image {
             ui.separator();
@@ -231,6 +207,139 @@ impl OcrPanel {
                     );
                 }
             }
+        }
+    }
+
+    fn poll_result(&mut self, state: &AppState) {
+        // Separate success/error handling resets the active job in both cases.
+        let received = self
+            .active
+            .as_ref()
+            .and_then(|(generation, rx)| match rx.try_recv() {
+                Ok(result) => Some((*generation, result)),
+                Err(TryRecvError::Disconnected) => {
+                    Some((*generation, Err("El motor OCR se detuvo".into())))
+                }
+                Err(TryRecvError::Empty) => None,
+            });
+        if let Some((generation, result)) = received {
+            self.active = None;
+            if generation == self.generation {
+                match result {
+                    Ok(recognition) => {
+                        if let Ok(record) = &recognition.translation {
+                            state.record_translation(record.clone());
+                        }
+                        self.result = Some(recognition);
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+            }
+        }
+    }
+
+    pub fn show_mobile(&mut self, ui: &mut Ui, state: &AppState) {
+        self.poll_result(state);
+        ui.heading("OCR de imagen");
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Elegir imagen").clicked() {
+                #[cfg(target_os = "android")]
+                if let Err(e) = crate::android_bridge::pick_image(ui.ctx()) {
+                    self.error = Some(e.to_string());
+                }
+                #[cfg(not(target_os = "android"))]
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Imágenes", &["png", "jpg", "jpeg", "bmp", "webp"])
+                    .pick_file()
+                {
+                    match crate::utils::image::load_image(path) {
+                        Ok(img) => self.load_image(img),
+                        Err(e) => self.error = Some(e.to_string()),
+                    }
+                }
+            }
+            if ui
+                .add_enabled(
+                    self.image.is_some() && self.active.is_none(),
+                    egui::Button::new("Procesar"),
+                )
+                .clicked()
+            {
+                self.start_job(ui.ctx(), state);
+            }
+            if ui
+                .add_enabled(self.image.is_some(), egui::Button::new("Limpiar"))
+                .clicked()
+            {
+                self.clear();
+            }
+        });
+        if self.active.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Reconociendo…");
+            });
+        } else if let Some(error) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, "No se pudo procesar")
+                .on_hover_text(error);
+        } else if !state.ocr_engine.is_ready() {
+            ui.colored_label(ui.visuals().warn_fg_color, "Motor OCR no disponible");
+        } else if self.result.is_none() {
+            ui.small("Selecciona una imagen y pulsa Procesar");
+        }
+        let available = ui.available_height();
+        let image_height = if self.result.is_some() {
+            (available * 0.32).clamp(35.0, 170.0)
+        } else {
+            (available - 20.0).clamp(35.0, 300.0)
+        };
+        if let Some(img) = &self.image {
+            if self.texture.is_none() {
+                let preview = image::DynamicImage::ImageRgba8(img.clone())
+                    .thumbnail(1000, 1000)
+                    .to_rgba8();
+                self.texture = Some(ui.ctx().load_texture(
+                    "ocr-mobile-preview",
+                    egui::ColorImage::from_rgba_unmultiplied(
+                        [preview.width() as usize, preview.height() as usize],
+                        preview.as_raw(),
+                    ),
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+            if let Some(texture) = &self.texture {
+                let aspect = img.width() as f32 / img.height().max(1) as f32;
+                let width = ui.available_width().min(image_height * aspect);
+                ui.horizontal_centered(|ui| {
+                    ui.image((texture.id(), egui::vec2(width, width / aspect.max(0.001))));
+                });
+            }
+        }
+        if let Some(result) = &self.result {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Copiar OCR").clicked() {
+                    copy_text(ui.ctx(), result.ocr.text.clone());
+                }
+                if let Ok(record) = &result.translation {
+                    if ui.button("Copiar traducción").clicked() {
+                        copy_text(ui.ctx(), record.translated_text.clone());
+                    }
+                }
+            });
+            egui::ScrollArea::vertical()
+                .id_salt("mobile-ocr-results")
+                .max_height(ui.available_height().max(20.0))
+                .show(ui, |ui| {
+                    ui.strong("Texto reconocido");
+                    ui.label(&result.ocr.text);
+                    if let Ok(record) = &result.translation {
+                        ui.separator();
+                        ui.strong("Traducción");
+                        ui.label(&record.translated_text);
+                    } else if let Err(error) = &result.translation {
+                        ui.small(format!("Sin traducción: {error}"));
+                    }
+                });
         }
     }
 

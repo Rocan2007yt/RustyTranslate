@@ -5,3 +5,19 @@ El APK ARM64 utiliza GameActivity y los mismos modelos locales que escritorio. S
 Para compilación reproducible, consulta .github/workflows/validate-build.yml, que prepara NDK 26.3.11579264, cargo-ndk 4.1.2, Java 17 y Gradle 8.11.1, verifica el runtime ONNX Runtime ARM64 y el modelo latino mediante SHA-256, compila la biblioteca Rust y crea el APK de validación.
 
 La aplicación solo requiere acceso de red para la descarga manual de modelos de idioma. OCR y traducciones con modelos instalados se ejecutan sin red. Los APK de validación son debug-signed; no son firmas de distribución. Debe realizarse la prueba real en un dispositivo ARM64 antes de declarar compatibilidad.
+
+## APK de prueba sin borrar datos antiguos
+
+El artefacto adicional Android ARM64 Pruebas usa el identificador de aplicación
+com.rustytranslate.app.validation y se instala al lado de RustyTranslate. Tiene
+el mismo binario nativo ARM64 y ONNX Runtime byte a byte que el APK candidato
+normal, pero su nombre visible es RustyTranslate Pruebas. Así no se modifica
+ni desinstala la aplicación anterior. Este APK es exclusivamente para validar
+la interfaz y las funciones en un teléfono. No es el instalador oficial.
+
+En móvil, pulsa Escribir o el cuadro Original. Se abre un editor Android nativo
+que admite autocompletado, acentos y varias líneas; pulsa Traducir para enviar el
+texto a la interfaz y realizar la traducción local. El teclado anterior no
+entregaba eventos de texto fiables a winit GameActivity; el nuevo editor no
+depende de esos eventos. No descarga modelos automáticamente: el botón Modelos
+muestra el par necesario cuando falta la descarga inicial.
