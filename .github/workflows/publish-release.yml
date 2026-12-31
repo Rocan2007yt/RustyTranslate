@@ -1,0 +1,248 @@
+# Explicit manual release only. No push or tag trigger.
+name: Prepare or publish official release
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: "Successful Build and verify release candidates run ID"
+        required: true
+        type: string
+      source_sha:
+        description: "Exact tested commit on main (40 hex characters)"
+        required: true
+        type: string
+      publish:
+        description: "Publish the verified official release (false = signed artifact only)"
+        type: boolean
+        default: false
+      confirm_tag:
+        description: "Required if publishing, e.g. v0.3.0"
+        type: string
+        required: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: translate-official-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Gate immutable release source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]]
+          test "$SOURCE_SHA" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" > "$RUNNER_TEMP/build-run.json"
+          python3 - <<'PY'
+          import json, os
+          r = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "build-run.json")))
+          assert r["head_sha"] == os.environ["SOURCE_SHA"]
+          assert r["conclusion"] == "success" and r["status"] == "completed"
+          assert r["path"].split("@")[0] == ".github/workflows/validate-build.yml"
+          assert r["head_repository"]["full_name"] == os.environ["GITHUB_REPOSITORY"]
+          assert r["event"] in ("push", "workflow_dispatch")
+          assert r["head_branch"] in ("main", "fix/release-readiness")
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/artifacts.json"
+          python3 - <<'PY'
+          import os, json, re
+          temp = os.environ["RUNNER_TEMP"]
+          jobs = json.load(open(temp + "/jobs.json"))["jobs"]
+          assert len(jobs) == 6 and all(j["status"] == "completed" and j["conclusion"] == "success" for j in jobs)
+          artifacts = json.load(open(temp + "/artifacts.json"))["artifacts"]
+          expected = {"candidate-windows-x64-setup", "candidate-windows-x64-portable", "candidate-linux-x64-deb", "candidate-linux-x64-appimage", "candidate-macos-x64-dmg", "candidate-macos-arm64-dmg", "candidate-android-arm64-apk-debug", "candidate-manifest", "android-arm64-pruebas-side-by-side"}
+          assert len(artifacts) == len(expected) and {a["name"] for a in artifacts} == expected
+          assert all(not a["expired"] and a["size_in_bytes"] > 0 and re.fullmatch(r"sha256:[0-9a-f]{64}", a.get("digest", "")) for a in artifacts)
+          PY
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.source_sha }}
+      - name: Download candidate and verify all seven immutable files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          gh run download "$BUILD_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern "candidate-*" --dir candidate-download
+          python3 scripts/release_manifest.py verify-candidate --root candidate-download \
+            --out staged --sha "$SOURCE_SHA" --run "$BUILD_RUN_ID"
+          mkdir official
+          find staged -maxdepth 1 -type f ! -name '*.apk' -exec cp {} official/ \;
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Ensure Android build-tools exist
+        run: |
+          set -euo pipefail
+          test -d "$ANDROID_HOME"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "build-tools;36.0.0" "platforms;android-35"
+      - name: Sign immutable Android payload with permanent key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then echo "Missing required GitHub secret: $name" >&2; exit 1; fi
+          done
+          keydir=$(mktemp -d "$RUNNER_TEMP/translate-sign.XXXXXXXX")
+          trap 'rm -rf -- "$keydir"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keydir/release.p12"
+          unset ANDROID_KEYSTORE_BASE64
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          debug="staged/RustyTranslate-v${version}-android-arm64-debug-candidate.apk"
+          final="official/RustyTranslate-v${version}-android-arm64.apk"
+          "$BT/apksigner" verify "$debug"
+          # The candidate is release-profile compiled. Re-sign the existing
+          # byte-identical ZIP payload, not a separately rebuilt APK.
+          "$BT/zipalign" -f -P 16 4 "$debug" "$keydir/aligned.apk"
+          "$BT/apksigner" sign --ks "$keydir/release.p12" --ks-type PKCS12 \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD --v4-signing-enabled false --out "$final" "$keydir/aligned.apk"
+          unset ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD
+          "$BT/apksigner" verify --verbose --print-certs "$final" | tee signer.txt
+          expected=$(python3 -c 'import sys; sys.path.insert(0,"scripts"); from release_manifest import CERT_SHA256; print(CERT_SHA256)')
+          actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' signer.txt | tr '[:upper:]' '[:lower:]')
+          test "$actual" = "$expected"
+          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' signer.txt)" = 1
+          "$BT/zipalign" -c -P 16 4 "$final"
+          "$BT/aapt" dump badging "$final" | tee apk-badging.txt
+          code=$(sed -nE 's/^[[:space:]]*versionCode ([0-9]+).*/\1/p' android/app/build.gradle | head -n1)
+          test -n "$code"
+          grep "package: name='com.rustytranslate.app' versionCode='$code' versionName='$version'" apk-badging.txt
+          grep "native-code: 'arm64-v8a'" apk-badging.txt
+          grep "launchable-activity: name='com.rustytranslate.app.RustyTranslateActivity'" apk-badging.txt
+          grep "application-label:'RustyTranslate'" apk-badging.txt
+          grep -F "Verified using v2 scheme (APK Signature Scheme v2): true" signer.txt
+          if grep -q '^application-debuggable' apk-badging.txt; then exit 1; fi
+      - name: Verify unchanged Android payload and final manifest
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release_manifest.py final --root official --candidate-root staged \
+            --candidate-manifest candidate-download/candidate-manifest/release-manifest.json \
+            --sha "$SOURCE_SHA" --run "$BUILD_RUN_ID"
+          python3 scripts/release_manifest.py verify-final --root official --sha "$SOURCE_SHA" --run "$BUILD_RUN_ID"
+          (cd official && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: official-release-prepared
+          path: official/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: prepare
+    if: inputs.publish == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.source_sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: official-release-prepared
+          path: official
+      - name: Verify approval target and no existing tag/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          CONFIRM_TAG: ${{ inputs.confirm_tag }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_SHA" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          tag="v$version"
+          test "$CONFIRM_TAG" = "$tag"
+          remote_main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          test "$remote_main" = "$SOURCE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" > "$RUNNER_TEMP/tags.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          python3 - "$tag" <<'PY'
+          import json, os, sys
+          temp = os.environ["RUNNER_TEMP"]
+          tag = sys.argv[1]
+          assert not any(t["ref"] == "refs/tags/" + tag for t in json.load(open(temp + "/tags.json")))
+          assert not any(r["tag_name"] == tag for page in json.load(open(temp + "/releases.json")) for r in page)
+          PY
+          python3 scripts/release_manifest.py verify-final --root official --sha "$SOURCE_SHA" --run "$BUILD_RUN_ID"
+          (cd official && sha256sum -c SHA256SUMS)
+      - name: Create a new draft and verify uploaded bytes before making public
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          tag="v$version"
+          cat > "$RUNNER_TEMP/release-notes.md" <<NOTES
+          RustyTranslate $tag. Seven installers for Windows, Linux, macOS and Android. OCR and translation with installed language models run offline; downloading a language model is an explicit one-time user action.
+          Android: signed with ROCANSTUDIO's permanent Android certificate. Previous debug-signed APKs cannot be upgraded in place with a different signature; preserve/export existing data before any manual uninstall. The separately named Pruebas final app can remain installed.
+          Windows installers are unsigned; macOS DMGs are ad-hoc signed, not notarized. See SHA256SUMS and release-manifest.json.
+          Exact tested source: $SOURCE_SHA
+          NOTES
+          # No overwrite/clobber, and no existing tag or release is permitted.
+          gh release create "$tag" official/* --draft --target "$SOURCE_SHA" \
+            --title "RustyTranslate $tag" --notes-file "$RUNNER_TEMP/release-notes.md" --repo "$GITHUB_REPOSITORY"
+          id=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id" > "$RUNNER_TEMP/draft.json"
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          r = json.load(open(os.environ["RUNNER_TEMP"] + "/draft.json"))
+          assert r["draft"] and r["target_commitish"] == os.environ["SOURCE_SHA"]
+          files = {f.name: f for f in Path("official").iterdir()}
+          assert len(files) == 9
+          assert {a["name"] for a in r["assets"]} == set(files)
+          assert len(r["assets"]) == 9
+          for a in r["assets"]:
+              f = files[a["name"]]
+              assert a["size"] == f.stat().st_size
+              with f.open("rb") as stream:
+                  assert a["digest"] == "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+          PY
+          remote_main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          test "$remote_main" = "$SOURCE_SHA"
+          gh release edit "$tag" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > "$RUNNER_TEMP/published-tag.json"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/published-release.json"
+          python3 - <<'PY'
+          import json, os
+          t = json.load(open(os.environ["RUNNER_TEMP"] + "/published-tag.json"))
+          r = json.load(open(os.environ["RUNNER_TEMP"] + "/published-release.json"))
+          assert t["object"]["type"] == "commit" and t["object"]["sha"] == os.environ["SOURCE_SHA"]
+          assert not r["draft"] and len(r["assets"]) == 9
+          PY

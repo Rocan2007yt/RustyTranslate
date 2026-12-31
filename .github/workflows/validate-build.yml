@@ -1,5 +1,5 @@
 # Artifact-only validation: never publishes or creates tags.
-name: Validate real functionality and installers
+name: Build and verify release candidates
 on:
   push:
     branches: [fix/release-readiness]
@@ -73,7 +73,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
-          $pkg = "RustyTranslate-$version-windows-x64-validation"
+          $pkg = "RustyTranslate-v$version-windows-x64"
           New-Item -ItemType Directory -Force dist, windows-payload | Out-Null
           Copy-Item target/release/rustytranslate.exe windows-payload/
           Copy-Item README.md windows-payload/
@@ -81,9 +81,8 @@ jobs:
           Copy-Item assets/licenses windows-payload/ -Recurse
           Copy-Item "$env:NSIS_ROOT/COPYING" windows-payload/licenses/NSIS-COPYING.txt
           Get-ChildItem target/release -Filter '*.dll' | Where-Object Name -ne 'rustytranslate.dll' | Copy-Item -Destination windows-payload/
-          'VALIDATION ONLY: local inference requires installed translation models; OCR models are bundled.' | Set-Content windows-payload/VALIDATION.txt
           Compress-Archive -Path 'windows-payload/*' -DestinationPath "dist/$pkg-portable.zip" -Force
-          & "$env:NSIS_ROOT/Bin/makensis.exe" /NOCD "/DVERSION=$version" "/DOUTFILE=dist/$pkg-Setup.exe" scripts/windows-installer.nsi
+          & "$env:NSIS_ROOT/Bin/makensis.exe" /NOCD "/DVERSION=$version" "/DAPP_NAME=RustyTranslate" "/DAPP_ID=com.rustytranslate.app" "/DOUTFILE=dist/$pkg-Setup.exe" scripts/windows-installer.nsi
           if ($LASTEXITCODE -ne 0) { throw "NSIS compiler exit $LASTEXITCODE" }
           if (-not (Test-Path "dist/$pkg-Setup.exe")) { throw 'Setup.exe missing' }
           Expand-Archive "dist/$pkg-portable.zip" -DestinationPath "$env:RUNNER_TEMP\rustytranslate-portable" -Force
@@ -98,15 +97,15 @@ jobs:
           $setup = Get-ChildItem dist/*-Setup.exe | Select-Object -First 1
           $p = Start-Process $setup.FullName -ArgumentList '/S' -PassThru -Wait
           if ($p.ExitCode -ne 0) { throw "Setup failed: $($p.ExitCode)" }
-          $appdir = Join-Path $env:LOCALAPPDATA 'Programs\RustyTranslate Validation NSIS'
+          $appdir = Join-Path $env:LOCALAPPDATA 'Programs\RustyTranslate'
           $exe = Join-Path $appdir 'rustytranslate.exe'
           if (-not (Test-Path $exe) -or -not (Test-Path (Join-Path $appdir 'onnxruntime.dll'))) { throw 'App or runtime not installed' }
           Remove-Item Env:ORT_DYLIB_PATH -ErrorAction SilentlyContinue
           & $exe --self-test --require-translation
           if ($LASTEXITCODE -ne 0) { throw 'Installed executable self-test failed' }
-          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'RustyTranslate Validation NSIS/RustyTranslate Validation NSIS.lnk'
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'RustyTranslate/RustyTranslate.lnk'
           if (-not (Test-Path $shortcut)) { throw 'Start menu shortcut missing' }
-          $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.rustytranslate.validation.nsis'
+          $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.rustytranslate.app'
           if (-not (Test-Path $uninstallKey)) { throw 'Uninstall registration missing' }
           $unins = Join-Path $appdir 'Uninstall.exe'
           $u = Start-Process $unins -ArgumentList '/S' -PassThru -Wait
@@ -115,13 +114,13 @@ jobs:
           if ((Test-Path $exe) -or (Test-Path $shortcut) -or (Test-Path $uninstallKey)) { throw 'App installation not fully removed' }
       - uses: actions/upload-artifact@v6
         with:
-          name: windows-x64-setup-validation
+          name: candidate-windows-x64-setup
           path: dist/*-Setup.exe
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v6
         with:
-          name: windows-x64-zip-validation
+          name: candidate-windows-x64-portable
           path: dist/*-portable.zip
           if-no-files-found: error
           retention-days: 14
@@ -170,8 +169,8 @@ jobs:
           cat > deb-stage/usr/share/applications/rustytranslate.desktop <<'EOF'
           [Desktop Entry]
           Type=Application
-          Name=RustyTranslate Validation
-          Comment=Build de validacion (no distribucion)
+          Name=RustyTranslate
+          Comment=Traducción y OCR local sin conexión
           Exec=rustytranslate
           Icon=rustytranslate
           Terminal=false
@@ -179,14 +178,14 @@ jobs:
           EOF
           desktop-file-validate deb-stage/usr/share/applications/rustytranslate.desktop
           mkdir -p debian
-          printf 'Source: rustytranslate\nMaintainer: ROCANSTUDIO <noreply@github.com>\n\nPackage: rustytranslate\nArchitecture: amd64\nDescription: RustyTranslate validation build\n' > debian/control
+          printf 'Source: rustytranslate\nMaintainer: ROCANSTUDIO <noreply@github.com>\n\nPackage: rustytranslate\nArchitecture: amd64\nDescription: RustyTranslate offline translator\n' > debian/control
           depends=$(dpkg-shlibdeps -O -e deb-stage/usr/bin/rustytranslate -e deb-stage/usr/lib/rustytranslate/libonnxruntime.so | sed -n 's/^shlibs:Depends=//p')
           test -n "$depends"
-          printf 'Package: rustytranslate\nVersion: %s\nArchitecture: amd64\nMaintainer: ROCANSTUDIO <noreply@github.com>\nSection: utils\nPriority: optional\nDepends: %s\nRecommends: libvulkan1, mesa-vulkan-drivers, xdg-desktop-portal\nDescription: RustyTranslate validation build with local OCR and downloadable offline models\n' "$version" "$depends" > deb-stage/DEBIAN/control
-          dpkg-deb --root-owner-group --build deb-stage "dist/rustytranslate-v${version}-linux-x64-validation.deb"
-          dpkg-deb --info "dist/rustytranslate-v${version}-linux-x64-validation.deb"
-          dpkg-deb --contents "dist/rustytranslate-v${version}-linux-x64-validation.deb"
-          dpkg-deb -x "dist/rustytranslate-v${version}-linux-x64-validation.deb" "$RUNNER_TEMP/deb-extracted"
+          printf 'Package: rustytranslate\nVersion: %s\nArchitecture: amd64\nMaintainer: ROCANSTUDIO <noreply@github.com>\nSection: utils\nPriority: optional\nDepends: %s\nRecommends: libvulkan1, mesa-vulkan-drivers, xdg-desktop-portal\nDescription: RustyTranslate with local OCR and downloadable offline models\n' "$version" "$depends" > deb-stage/DEBIAN/control
+          dpkg-deb --root-owner-group --build deb-stage "dist/RustyTranslate-v${version}-linux-x64.deb"
+          dpkg-deb --info "dist/RustyTranslate-v${version}-linux-x64.deb"
+          dpkg-deb --contents "dist/RustyTranslate-v${version}-linux-x64.deb"
+          dpkg-deb -x "dist/RustyTranslate-v${version}-linux-x64.deb" "$RUNNER_TEMP/deb-extracted"
           # No network access, and use only the runtime bundled in the DEB payload.
           sudo -E unshare --net env -u ORT_DYLIB_PATH RUSTYTRANSLATE_TEST_TRANSLATION_MODELS="$RUNNER_TEMP/model-fixtures" "$RUNNER_TEMP/deb-extracted/usr/bin/rustytranslate" --self-test --require-translation
       - name: Smoke actual Linux desktop window
@@ -221,7 +220,7 @@ jobs:
           '
       - uses: actions/upload-artifact@v6
         with:
-          name: linux-x64-deb-validation
+          name: candidate-linux-x64-deb
           path: dist/*.deb
           if-no-files-found: error
           retention-days: 14
@@ -236,7 +235,7 @@ jobs:
           curl --fail --location --retry 3 -o linuxdeploy-x86_64.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage
           echo 'c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d  linuxdeploy-x86_64.AppImage' | sha256sum -c -
           chmod +x linuxdeploy-x86_64.AppImage
-          export LDAI_OUTPUT="rustytranslate-v${version}-linux-x64-validation.AppImage"
+          export LDAI_OUTPUT="RustyTranslate-v${version}-linux-x64.AppImage"
           mkdir -p appimage-icons RustyTranslate.AppDir/usr/lib RustyTranslate.AppDir/usr/share/doc/rustytranslate
           cp ort-runtime/*.so RustyTranslate.AppDir/usr/lib/
           cp assets/licenses/* RustyTranslate.AppDir/usr/share/doc/rustytranslate/
@@ -249,7 +248,7 @@ jobs:
           sudo -E unshare --net env -u ORT_DYLIB_PATH RUSTYTRANSLATE_TEST_TRANSLATION_MODELS="$RUNNER_TEMP/model-fixtures" "$RUNNER_TEMP/squashfs-root/AppRun" --self-test --require-translation
       - uses: actions/upload-artifact@v6
         with:
-          name: linux-x64-appimage-validation
+          name: candidate-linux-x64-appimage
           path: dist/*.AppImage
           if-no-files-found: error
           retention-days: 14
@@ -324,8 +323,8 @@ jobs:
           plutil -create xml1 "$app/Contents/Info.plist"
           plutil -insert CFBundleDevelopmentRegion -string es "$app/Contents/Info.plist"
           plutil -insert CFBundleName -string RustyTranslate "$app/Contents/Info.plist"
-          plutil -insert CFBundleDisplayName -string "RustyTranslate Validation" "$app/Contents/Info.plist"
-          plutil -insert CFBundleIdentifier -string com.rustytranslate.validation "$app/Contents/Info.plist"
+          plutil -insert CFBundleDisplayName -string "RustyTranslate" "$app/Contents/Info.plist"
+          plutil -insert CFBundleIdentifier -string com.rustytranslate.app "$app/Contents/Info.plist"
           plutil -insert CFBundleExecutable -string rustytranslate "$app/Contents/Info.plist"
           plutil -insert CFBundlePackageType -string APPL "$app/Contents/Info.plist"
           plutil -insert CFBundleVersion -string "$version" "$app/Contents/Info.plist"
@@ -339,7 +338,7 @@ jobs:
           codesign --force --sign - "$app"
           codesign --verify --strict --verbose=2 "$app"
           ln -s /Applications "$stage/Applications"
-          dmg="dist/rustytranslate-v${version}-macos-${{ matrix.arch }}-validation.dmg"
+          dmg="dist/RustyTranslate-v${version}-macos-${{ matrix.arch }}.dmg"
           for attempt in 1 2 3; do
             if hdiutil create -volname RustyTranslate -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"; then
               break
@@ -369,10 +368,8 @@ jobs:
           shasum -a 256 "$dmg" > "$dmg.sha256"
       - uses: actions/upload-artifact@v6
         with:
-          name: macos-${{ matrix.arch }}-dmg-validation
-          path: |
-            dist/*.dmg
-            dist/*.sha256
+          name: candidate-macos-${{ matrix.arch }}-dmg
+          path: dist/*.dmg
           if-no-files-found: error
           retention-days: 14
   build-android:
@@ -426,12 +423,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.11.1'
-      - name: Assemble signed debug APK
+      - name: Assemble nondebuggable release-profile APKs with temporary debug certificate
         working-directory: android
-        run: gradle --no-daemon assembleDebug assembleValidation
+        run: gradle --no-daemon assembleCandidate assembleValidation
       - name: Verify APK signature, package and native binary
         run: |
-          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          APK=android/app/build/outputs/apk/candidate/app-candidate.apk
           TOOLS="$ANDROID_SDK_ROOT/build-tools/35.0.0"
           test -s "$APK"
           "$TOOLS/apksigner" verify --verbose --print-certs "$APK"
@@ -443,6 +440,8 @@ jobs:
           grep "package: name='com.rustytranslate.app'" apk-badging.txt
           grep "versionCode='$VERSION_CODE' versionName='$VERSION'" apk-badging.txt
           grep "native-code: 'arm64-v8a'" apk-badging.txt
+          grep "application-label:'RustyTranslate'" apk-badging.txt
+          if grep -q "^application-debuggable" apk-badging.txt; then echo "Candidate is debuggable" >&2; exit 1; fi
           grep "launchable-activity: name='com.rustytranslate.app.RustyTranslateActivity'" apk-badging.txt
           unzip -t "$APK"
           unzip -p "$APK" lib/arm64-v8a/libonnxruntime.so > "$RUNNER_TEMP/ort-android.so"
@@ -450,14 +449,17 @@ jobs:
           unzip -p "$APK" lib/arm64-v8a/librustytranslate.so > "$RUNNER_TEMP/rustytranslate-apk.so"
           readelf -h "$RUNNER_TEMP/rustytranslate-apk.so" | grep 'Machine:.*AArch64'
           mkdir -p dist/android
-          cp "$APK" "dist/android/rustytranslate-v${VERSION}-android-arm64-debug-validation.apk"
+          cp "$APK" "dist/android/RustyTranslate-v${VERSION}-android-arm64-debug-candidate.apk"
           TEST_APK=android/app/build/outputs/apk/validation/app-validation.apk
           test -s "$TEST_APK"
           "$TOOLS/apksigner" verify --verbose "$TEST_APK"
           "$TOOLS/aapt" dump badging "$TEST_APK" > pruebas-badging.txt
-          grep "package: name='com.rustytranslate.app.validation.ocr2'" pruebas-badging.txt
-          grep "versionName='${VERSION}-pruebas-ocr2'" pruebas-badging.txt
-          grep "application-label:'RustyTranslate Pruebas OCR 2'" pruebas-badging.txt
+          grep "package: name='com.rustytranslate.app.validation.final'" pruebas-badging.txt
+          grep "versionName='${VERSION}-pruebas-final'" pruebas-badging.txt
+          grep "application-label:'RustyTranslate Pruebas final'" pruebas-badging.txt
+          grep "versionCode='$VERSION_CODE'" pruebas-badging.txt
+          grep "native-code: 'arm64-v8a'" pruebas-badging.txt
+          if grep -q "^application-debuggable" pruebas-badging.txt; then echo "Test APK is debuggable" >&2; exit 1; fi
           grep "launchable-activity: name='com.rustytranslate.app.RustyTranslateActivity'" pruebas-badging.txt
           python3 - "$APK" "$TEST_APK" <<'PY'
           import sys, zipfile, hashlib
@@ -467,15 +469,17 @@ jobs:
               assert native_payload(normal) == native_payload(validation)
               assert "lib/arm64-v8a/librustytranslate.so" in native_payload(normal)
               assert "lib/arm64-v8a/libonnxruntime.so" in native_payload(normal)
-              # Both variants are built from the same Java sources and native payload.
-              print("Native Rust and ONNX libraries byte-identical across normal and side-by-side APKs")
+              def java_payload(z):
+                  return {p:hashlib.sha256(z.read(p)).hexdigest() for p in z.namelist() if p.startswith("classes") and p.endswith(".dex")}
+              assert java_payload(normal) and java_payload(normal) == java_payload(validation)
+              print("Native Rust, ONNX Runtime and Java dex byte-identical across release-profile APKs")
           PY
           mkdir -p dist/android-pruebas
-          cp "$TEST_APK" "dist/android-pruebas/rustytranslate-v${VERSION}-android-arm64-PRUEBAS-OCR2.apk"
-          echo 'Validation only: debug-signed; native inference runtime bundled; no Android device runtime tested.' >> "$GITHUB_STEP_SUMMARY"
+          cp "$TEST_APK" "dist/android-pruebas/RustyTranslate-v${VERSION}-android-arm64-PRUEBAS-FINAL.apk"
+          echo 'Validation only: nondebuggable release-profile candidate with temporary certificate; native inference runtime bundled; physical device test required.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
         with:
-          name: android-arm64-apk-validation
+          name: candidate-android-arm64-apk-debug
           path: dist/android/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -483,5 +487,30 @@ jobs:
         with:
           name: android-arm64-pruebas-side-by-side
           path: dist/android-pruebas/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  manifest:
+    name: Verify exactly seven immutable release candidate installers
+    needs: [build-windows, build-linux, build-macos, build-android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: candidate-*
+          path: candidate-download
+      - name: Build candidate manifest and installer checksums
+        run: |
+          python3 scripts/test_release_manifest.py
+          python3 scripts/release_manifest.py candidate --root candidate-download \
+            --out candidate-manifest --sha "$GITHUB_SHA" --run "$GITHUB_RUN_ID"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: candidate-manifest
+          path: candidate-manifest/
           if-no-files-found: error
           retention-days: 14

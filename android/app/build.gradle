@@ -24,14 +24,29 @@ android {
         }
         debug {
         }
-        validation {
-            initWith debug
-            applicationIdSuffix '.validation.ocr2'
-            versionNameSuffix '-pruebas-ocr2'
+        // A release-profile candidate with a disposable debug certificate.
+        // Official publication re-signs exactly this APK; do not make a
+        // debuggable build or embed the permanent private key in Gradle.
+        candidate {
+            initWith release
+            debuggable false
             signingConfig signingConfigs.debug
-            matchingFallbacks = ['debug']
-            resValue 'string', 'app_name', 'RustyTranslate Pruebas OCR 2'
+            matchingFallbacks = ['release']
         }
+        validation {
+            initWith release
+            debuggable false
+            applicationIdSuffix '.validation.final'
+            versionNameSuffix '-pruebas-final'
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+            resValue 'string', 'app_name', 'RustyTranslate Pruebas final'
+        }
+    }
+
+    // Do not generate variant-specific BuildConfig constants into the Java dex.
+    buildFeatures {
+        buildConfig false
     }
 
     compileOptions {
