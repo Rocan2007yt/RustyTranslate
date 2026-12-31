@@ -445,9 +445,9 @@ jobs:
           test -s "$TEST_APK"
           "$TOOLS/apksigner" verify --verbose "$TEST_APK"
           "$TOOLS/aapt" dump badging "$TEST_APK" > pruebas-badging.txt
-          grep "package: name='com.rustytranslate.app.validation'" pruebas-badging.txt
-          grep "versionName='${VERSION}-pruebas'" pruebas-badging.txt
-          grep "application-label:'RustyTranslate Pruebas'" pruebas-badging.txt
+          grep "package: name='com.rustytranslate.app.validation.ocr2'" pruebas-badging.txt
+          grep "versionName='${VERSION}-pruebas-ocr2'" pruebas-badging.txt
+          grep "application-label:'RustyTranslate Pruebas OCR 2'" pruebas-badging.txt
           grep "launchable-activity: name='com.rustytranslate.app.RustyTranslateActivity'" pruebas-badging.txt
           python3 - "$APK" "$TEST_APK" <<'PY'
           import sys, zipfile, hashlib
@@ -461,7 +461,7 @@ jobs:
               print("Native Rust and ONNX libraries byte-identical across normal and side-by-side APKs")
           PY
           mkdir -p dist/android-pruebas
-          cp "$TEST_APK" "dist/android-pruebas/rustytranslate-v${VERSION}-android-arm64-PRUEBAS.apk"
+          cp "$TEST_APK" "dist/android-pruebas/rustytranslate-v${VERSION}-android-arm64-PRUEBAS-OCR2.apk"
           echo 'Validation only: debug-signed; native inference runtime bundled; no Android device runtime tested.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
         with:

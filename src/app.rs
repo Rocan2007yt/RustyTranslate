@@ -948,6 +948,140 @@ mod tests {
         }
     }
 
+    #[cfg(latin_ocr_embedded)]
+    #[test]
+    fn mobile_ocr_portrait_image_process_and_visible_result() {
+        let mut settings = AppSettings::default();
+        // Same-language OCR requires no downloaded translation model; the
+        // actual OCR pipeline is still the bundled native ONNX engine.
+        settings.translation.source_lang = Language::Spanish;
+        settings.translation.target_lang = Language::Spanish;
+        let mut app = TraductorApp::from_settings(settings, vec![]);
+        let ctx = egui::Context::default();
+        app.mobile_tab = MobileTab::Ocr;
+        app.ocr_panel.load_image(
+            image::load_from_memory(include_bytes!("../tests/fixtures/ocr-portrait.png"))
+                .unwrap()
+                .to_rgba8(),
+        );
+        let sizes = [
+            [360.0, 800.0],
+            [320.0, 640.0],
+            [360.0, 420.0],
+            [800.0, 360.0],
+        ];
+        let render = |app: &mut TraductorApp, ctx: &Context, size: [f32; 2], events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(size[0], size[1]),
+                )),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| app.render_mobile(ctx));
+            let (used, available) = app.mobile_bounds.unwrap();
+            let result = app.ocr_panel.test_results_rect();
+            assert!(
+                used.max.y <= available.max.y + 2.0 && used.max.x <= available.max.x + 2.0,
+                "OCR overflow at {size:?}: {used:?} / {available:?}"
+            );
+            assert!(
+                result.min.y < available.max.y - 20.0 && result.max.y <= available.max.y + 2.0,
+                "OCR result hidden at {size:?}: {result:?} / {available:?}"
+            );
+        };
+        for size in sizes {
+            render(&mut app, &ctx, size, vec![]);
+        }
+        render(&mut app, &ctx, sizes[0], vec![]);
+        let pos = app.ocr_panel.test_process_rect().center();
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        render(
+            &mut app,
+            &ctx,
+            sizes[0],
+            vec![egui::Event::PointerMoved(pos), pointer(true)],
+        );
+        render(&mut app, &ctx, sizes[0], vec![pointer(false)]);
+        assert!(
+            app.ocr_panel.test_active() || app.ocr_panel.test_result().is_some(),
+            "Procesar did not initiate recognition"
+        );
+        let start = std::time::Instant::now();
+        while app.ocr_panel.test_result().is_none()
+            && app.ocr_panel.test_error().is_none()
+            && start.elapsed() < std::time::Duration::from_secs(90)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            render(&mut app, &ctx, sizes[0], vec![]);
+        }
+        let result = app
+            .ocr_panel
+            .test_result()
+            .unwrap_or_else(|| panic!("OCR failed: {:?}", app.ocr_panel.test_error()));
+        eprintln!("Dense portrait OCR result: {result}");
+        for expected in [
+            "404",
+            "Página no encontrada",
+            "Pingüino, año y canción 4827",
+            "Hola mundo 9135",
+        ] {
+            assert!(
+                result.contains(expected),
+                "OCR missing {expected:?} in {result:?}"
+            );
+        }
+        for size in sizes {
+            render(&mut app, &ctx, size, vec![]);
+        }
+        // A selected image without text must expose its full error inside the
+        // same bounded results area rather than an inaccessible hover tooltip.
+        while app.ocr_panel.test_active() && start.elapsed() < std::time::Duration::from_secs(100) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            render(&mut app, &ctx, sizes[0], vec![]);
+        }
+        app.ocr_panel.load_image(image::RgbaImage::from_pixel(
+            440,
+            900,
+            image::Rgba([255, 255, 255, 255]),
+        ));
+        render(&mut app, &ctx, sizes[0], vec![]);
+        let pos = app.ocr_panel.test_process_rect().center();
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        render(
+            &mut app,
+            &ctx,
+            sizes[0],
+            vec![egui::Event::PointerMoved(pos), pointer(true)],
+        );
+        render(&mut app, &ctx, sizes[0], vec![pointer(false)]);
+        let start = std::time::Instant::now();
+        while app.ocr_panel.test_error().is_none()
+            && start.elapsed() < std::time::Duration::from_secs(30)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            render(&mut app, &ctx, sizes[0], vec![]);
+        }
+        assert_eq!(
+            app.ocr_panel.test_error(),
+            Some("No se detectó texto en la imagen")
+        );
+        for size in sizes {
+            render(&mut app, &ctx, size, vec![]);
+        }
+    }
+
     #[test]
     fn mobile_native_commit_and_egui_text_events_update_source() {
         let mut app = TraductorApp::from_settings(AppSettings::default(), vec![]);

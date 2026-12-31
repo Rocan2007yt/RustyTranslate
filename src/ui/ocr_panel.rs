@@ -4,22 +4,35 @@ use crate::lang::Language;
 use crate::ocr::OcrResult;
 use egui::{RichText, Ui, Vec2};
 use image::RgbaImage;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{
+    mpsc::{self, Receiver, TryRecvError},
+    Arc,
+};
 use std::time::Instant;
 
 struct Recognition {
     ocr: OcrResult,
-    translation: Result<TranslationRecord, String>,
+    translation: Option<Result<TranslationRecord, String>>,
+}
+
+enum JobEvent {
+    Recognized(OcrResult),
+    Finished(Result<TranslationRecord, String>),
+    Failed(String),
 }
 
 #[derive(Default)]
 pub struct OcrPanel {
-    image: Option<RgbaImage>,
+    image: Option<Arc<RgbaImage>>,
     texture: Option<egui::TextureHandle>,
     result: Option<Recognition>,
     error: Option<String>,
     generation: u64,
-    active: Option<(u64, Receiver<Result<Recognition, String>>)>,
+    active: Option<(u64, Receiver<JobEvent>)>,
+    #[cfg(test)]
+    process_rect: Option<egui::Rect>,
+    #[cfg(test)]
+    results_rect: Option<egui::Rect>,
 }
 
 impl OcrPanel {
@@ -30,7 +43,7 @@ impl OcrPanel {
     pub fn load_image(&mut self, image: RgbaImage) {
         self.clear();
         if image.width() != 0 && image.height() != 0 {
-            self.image = Some(image);
+            self.image = Some(Arc::new(image));
         } else {
             self.error = Some("La imagen está vacía".into());
         }
@@ -142,9 +155,7 @@ impl OcrPanel {
             ui.label("📷 Imagen cargada:");
             if self.texture.is_none() {
                 // Limit the preview texture; OCR still receives the original image.
-                let preview = image::DynamicImage::ImageRgba8(img.clone())
-                    .thumbnail(1600, 1600)
-                    .to_rgba8();
+                let preview = thumbnail(img, 1600);
                 self.texture = Some(ui.ctx().load_texture(
                     "ocr_preview",
                     egui::ColorImage::from_rgba_unmultiplied(
@@ -193,47 +204,65 @@ impl OcrPanel {
                 copy_text(ui.ctx(), result.ocr.text.clone());
             }
             match &result.translation {
-                Ok(record) => {
+                Some(Ok(record)) => {
                     ui.heading("🌐 Traducción");
                     ui.label(&record.translated_text);
                     if ui.button("📋 Copiar traducción").clicked() {
                         copy_text(ui.ctx(), record.translated_text.clone());
                     }
                 }
-                Err(e) => {
+                Some(Err(e)) => {
                     ui.colored_label(
                         ui.visuals().warn_fg_color,
                         format!("OCR terminado; traducción no disponible: {e}"),
                     );
+                }
+                None => {
+                    ui.label("Traduciendo texto reconocido…");
                 }
             }
         }
     }
 
     fn poll_result(&mut self, state: &AppState) {
-        // Separate success/error handling resets the active job in both cases.
-        let received = self
-            .active
-            .as_ref()
-            .and_then(|(generation, rx)| match rx.try_recv() {
-                Ok(result) => Some((*generation, result)),
+        // Publish OCR immediately. Translation is separate and must never
+        // hide detected text, even when the offline model is slow or absent.
+        loop {
+            let Some((generation, rx)) = &self.active else {
+                break;
+            };
+            let generation = *generation;
+            let event = match rx.try_recv() {
+                Ok(event) => event,
+                Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    Some((*generation, Err("El motor OCR se detuvo".into())))
+                    JobEvent::Failed("El motor OCR se detuvo".into())
                 }
-                Err(TryRecvError::Empty) => None,
-            });
-        if let Some((generation, result)) = received {
-            self.active = None;
+            };
+            let terminal = !matches!(&event, JobEvent::Recognized(_));
             if generation == self.generation {
-                match result {
-                    Ok(recognition) => {
-                        if let Ok(record) = &recognition.translation {
-                            state.record_translation(record.clone());
-                        }
-                        self.result = Some(recognition);
+                match event {
+                    JobEvent::Recognized(ocr) => {
+                        self.result = Some(Recognition {
+                            ocr,
+                            translation: None,
+                        })
                     }
-                    Err(e) => self.error = Some(e),
+                    JobEvent::Finished(translation) => {
+                        if let Ok(record) = &translation {
+                            state.record_translation(record.clone());
+                            state.ui_state.write().history_changed = true;
+                        }
+                        if let Some(result) = &mut self.result {
+                            result.translation = Some(translation);
+                        }
+                    }
+                    JobEvent::Failed(error) => self.error = Some(error),
                 }
+            }
+            if terminal {
+                self.active = None;
+                break;
             }
         }
     }
@@ -258,13 +287,15 @@ impl OcrPanel {
                     }
                 }
             }
-            if ui
-                .add_enabled(
-                    self.image.is_some() && self.active.is_none(),
-                    egui::Button::new("Procesar"),
-                )
-                .clicked()
+            let process = ui.add_enabled(
+                self.image.is_some() && self.active.is_none(),
+                egui::Button::new("Procesar"),
+            );
+            #[cfg(test)]
             {
+                self.process_rect = Some(process.rect);
+            }
+            if process.clicked() {
                 self.start_job(ui.ctx(), state);
             }
             if ui
@@ -274,73 +305,131 @@ impl OcrPanel {
                 self.clear();
             }
         });
+        // Keep the result, status, and copy controls above the navigation.
+        // horizontal_centered consumes the *whole* remaining height in egui;
+        // allocate a strictly bounded image rect instead.
         if self.active.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Reconociendo…");
-            });
-        } else if let Some(error) = &self.error {
-            ui.colored_label(ui.visuals().error_fg_color, "No se pudo procesar")
-                .on_hover_text(error);
-        } else if !state.ocr_engine.is_ready() {
-            ui.colored_label(ui.visuals().warn_fg_color, "Motor OCR no disponible");
-        } else if self.result.is_none() {
-            ui.small("Selecciona una imagen y pulsa Procesar");
-        }
-        let available = ui.available_height();
-        let image_height = if self.result.is_some() {
-            (available * 0.32).clamp(35.0, 170.0)
-        } else {
-            (available - 20.0).clamp(35.0, 300.0)
-        };
-        if let Some(img) = &self.image {
-            if self.texture.is_none() {
-                let preview = image::DynamicImage::ImageRgba8(img.clone())
-                    .thumbnail(1000, 1000)
-                    .to_rgba8();
-                self.texture = Some(ui.ctx().load_texture(
-                    "ocr-mobile-preview",
-                    egui::ColorImage::from_rgba_unmultiplied(
-                        [preview.width() as usize, preview.height() as usize],
-                        preview.as_raw(),
-                    ),
-                    egui::TextureOptions::LINEAR,
-                ));
-            }
-            if let Some(texture) = &self.texture {
-                let aspect = img.width() as f32 / img.height().max(1) as f32;
-                let width = ui.available_width().min(image_height * aspect);
-                ui.horizontal_centered(|ui| {
-                    ui.image((texture.id(), egui::vec2(width, width / aspect.max(0.001))));
+                ui.label(if self.result.is_some() {
+                    "Traduciendo…"
+                } else {
+                    "Reconociendo imagen…"
                 });
+            });
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        } else if self.error.is_some() {
+            ui.colored_label(ui.visuals().error_fg_color, "No se pudo procesar");
+        } else if self.result.is_some() {
+            ui.label("Texto reconocido");
+        } else if self.image.is_some() {
+            ui.label("Imagen seleccionada · pulsa Procesar");
+        } else {
+            ui.label("Selecciona una imagen");
+        }
+        if let Some(img) = &self.image {
+            let available = ui.available_height();
+            let height = (available * 0.30).clamp(0.0, 130.0);
+            if height >= 24.0 {
+                if self.texture.is_none() {
+                    let preview = thumbnail(img, 800);
+                    self.texture = Some(ui.ctx().load_texture(
+                        "ocr-mobile-preview",
+                        egui::ColorImage::from_rgba_unmultiplied(
+                            [preview.width() as usize, preview.height() as usize],
+                            preview.as_raw(),
+                        ),
+                        egui::TextureOptions::LINEAR,
+                    ));
+                }
+                if let Some(texture) = &self.texture {
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), height),
+                        egui::Sense::hover(),
+                    );
+                    let scale = (rect.width() / img.width() as f32)
+                        .min(rect.height() / img.height() as f32);
+                    let size = egui::vec2(img.width() as f32, img.height() as f32) * scale;
+                    ui.painter().image(
+                        texture.id(),
+                        egui::Rect::from_center_size(rect.center(), size),
+                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                }
             }
         }
+        ui.separator();
         if let Some(result) = &self.result {
-            ui.horizontal_wrapped(|ui| {
+            ui.horizontal(|ui| {
                 if ui.button("Copiar OCR").clicked() {
                     copy_text(ui.ctx(), result.ocr.text.clone());
                 }
-                if let Ok(record) = &result.translation {
+                if let Some(Ok(record)) = &result.translation {
                     if ui.button("Copiar traducción").clicked() {
                         copy_text(ui.ctx(), record.translated_text.clone());
                     }
                 }
             });
-            egui::ScrollArea::vertical()
-                .id_salt("mobile-ocr-results")
-                .max_height(ui.available_height().max(20.0))
-                .show(ui, |ui| {
+        }
+        let results = egui::ScrollArea::vertical()
+            .id_salt("mobile-ocr-results")
+            .max_height(ui.available_height().max(0.0))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if let Some(result) = &self.result {
                     ui.strong("Texto reconocido");
                     ui.label(&result.ocr.text);
-                    if let Ok(record) = &result.translation {
-                        ui.separator();
-                        ui.strong("Traducción");
-                        ui.label(&record.translated_text);
-                    } else if let Err(error) = &result.translation {
-                        ui.small(format!("Sin traducción: {error}"));
+                    match &result.translation {
+                        Some(Ok(record)) => {
+                            ui.separator();
+                            ui.strong("Traducción");
+                            ui.label(&record.translated_text);
+                        }
+                        Some(Err(error)) => {
+                            ui.small(format!("OCR completado. Sin traducción: {error}"));
+                        }
+                        None => {
+                            ui.small("Traduciendo texto reconocido…");
+                        }
                     }
-                });
+                } else if self.active.is_some() {
+                    ui.label("El texto aparecerá aquí al terminar el reconocimiento.");
+                } else if self.error.is_none() {
+                    ui.label("El texto reconocido aparecerá aquí.");
+                }
+                if let Some(error) = &self.error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+            });
+        #[cfg(test)]
+        {
+            self.results_rect = Some(results.inner_rect);
         }
+        #[cfg(not(test))]
+        let _ = results;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_process_rect(&self) -> egui::Rect {
+        self.process_rect.unwrap()
+    }
+    #[cfg(test)]
+    pub(crate) fn test_results_rect(&self) -> egui::Rect {
+        self.results_rect.unwrap()
+    }
+    #[cfg(test)]
+    pub(crate) fn test_result(&self) -> Option<&str> {
+        self.result.as_ref().map(|r| r.ocr.text.as_str())
+    }
+    #[cfg(test)]
+    pub(crate) fn test_error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+    #[cfg(test)]
+    pub(crate) fn test_active(&self) -> bool {
+        self.active.is_some()
     }
 
     fn start_job(&mut self, ctx: &egui::Context, state: &AppState) {
@@ -358,42 +447,62 @@ impl OcrPanel {
         self.result = None;
         std::thread::spawn(move || {
             let start = Instant::now();
-            let result = ocr_engine
-                .recognize(&img)
-                .map_err(|e| e.to_string())
-                .and_then(|ocr| {
-                    if ocr.text.trim().is_empty() {
-                        return Err("No se detectó texto en la imagen".into());
-                    }
-                    let translation = (|| {
-                        let source_lang = if settings.source_lang == Language::Auto {
-                            detector
-                                .detect(&ocr.text)
-                                .ok_or("Selecciona el idioma de origen.")?
-                        } else {
-                            settings.source_lang
-                        };
-                        let target_lang = settings.target_lang;
-                        let translated = translator
-                            .translate(&ocr.text, source_lang, target_lang)
-                            .map_err(|e| e.to_string())?;
-                        Ok(TranslationRecord {
-                            id: uuid::Uuid::new_v4(),
-                            timestamp: chrono::Local::now(),
-                            source_lang,
-                            target_lang,
-                            source_text: ocr.text.clone(),
-                            translated_text: translated,
-                            source_type: SourceType::Image,
-                            duration_ms: start.elapsed().as_millis() as u64,
-                        })
-                    })();
-                    Ok(Recognition { ocr, translation })
-                });
-            let _ = tx.send(result);
+            let ocr = match ocr_engine.recognize(&img) {
+                Ok(ocr) if !ocr.text.trim().is_empty() => ocr,
+                Ok(_) => {
+                    let _ = tx.send(JobEvent::Failed("No se detectó texto en la imagen".into()));
+                    ctx.request_repaint();
+                    return;
+                }
+                Err(error) => {
+                    let _ = tx.send(JobEvent::Failed(error.to_string()));
+                    ctx.request_repaint();
+                    return;
+                }
+            };
+            drop(img);
+            if tx.send(JobEvent::Recognized(ocr.clone())).is_err() {
+                return;
+            }
+            ctx.request_repaint();
+            let translation = (|| {
+                let source_lang = if settings.source_lang == Language::Auto {
+                    detector
+                        .detect(&ocr.text)
+                        .ok_or("Selecciona el idioma de origen.")?
+                } else {
+                    settings.source_lang
+                };
+                let target_lang = settings.target_lang;
+                let translated = translator
+                    .translate(&ocr.text, source_lang, target_lang)
+                    .map_err(|e| e.to_string())?;
+                Ok(TranslationRecord {
+                    id: uuid::Uuid::new_v4(),
+                    timestamp: chrono::Local::now(),
+                    source_lang,
+                    target_lang,
+                    source_text: ocr.text,
+                    translated_text: translated,
+                    source_type: SourceType::Image,
+                    duration_ms: start.elapsed().as_millis() as u64,
+                })
+            })();
+            let _ = tx.send(JobEvent::Finished(translation));
             ctx.request_repaint();
         });
     }
+}
+
+// Do not clone the full user image for a small preview or worker. The
+// immutable Arc permits one shared decoded buffer and bounded preview allocation.
+fn thumbnail(img: &RgbaImage, limit: u32) -> RgbaImage {
+    let ratio = (limit as f32 / img.width().max(img.height()) as f32).min(1.0);
+    image::imageops::thumbnail(
+        img,
+        (img.width() as f32 * ratio).round().max(1.0) as u32,
+        (img.height() as f32 * ratio).round().max(1.0) as u32,
+    )
 }
 
 fn copy_text(ctx: &egui::Context, text: String) {

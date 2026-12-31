@@ -26,11 +26,11 @@ android {
         }
         validation {
             initWith debug
-            applicationIdSuffix '.validation'
-            versionNameSuffix '-pruebas'
+            applicationIdSuffix '.validation.ocr2'
+            versionNameSuffix '-pruebas-ocr2'
             signingConfig signingConfigs.debug
             matchingFallbacks = ['debug']
-            resValue 'string', 'app_name', 'RustyTranslate Pruebas'
+            resValue 'string', 'app_name', 'RustyTranslate Pruebas OCR 2'
         }
     }
 
