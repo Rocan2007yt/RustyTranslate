@@ -2,6 +2,7 @@
 
 pub mod components;
 pub mod history_panel;
+pub mod models_panel;
 pub mod ocr_panel;
 pub mod settings_panel;
 pub mod translator_panel;
@@ -40,6 +41,7 @@ pub struct UiState {
 
     // Configuración
     pub settings_changed: bool,
+    pub engines_changed: bool,
     pub needs_repaint: bool,
 
     // Diálogos
@@ -73,6 +75,7 @@ impl Default for UiState {
             history_filter: String::new(),
             selected_history_index: None,
             settings_changed: false,
+            engines_changed: false,
             needs_repaint: false,
             request_image_open: false,
             last_translation: None,

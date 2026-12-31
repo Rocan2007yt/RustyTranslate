@@ -1,164 +1,345 @@
-//! Backend OCR usando sherpa-onnx PP-OCRv4
-
-use std::path::{Path, PathBuf};
-use std::time::Instant;
-
-use anyhow::{anyhow, Result};
-use image::{ImageBuffer, Rgba};
-use tracing::{error, info, warn};
-
+//! Real PP-OCRv4 detection and recognition using the checked-in trained ONNX models.
+//! The historical module/feature name is retained for existing builds.
 use crate::ocr::{OcrConfig, OcrEngine, OcrResult, TextBox};
+use anyhow::{anyhow, bail, Result};
+use image::{
+    imageops::{crop_imm, resize, FilterType},
+    RgbaImage,
+};
+use ort::{session::Session, value::Tensor};
+use parking_lot::Mutex;
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
-/// Motor OCR sherpa-onnx (mock por ahora)
+const DET: &[u8] = include_bytes!("../../custom_models/ocr/ppocr_v4_det.onnx");
+const REC: &[u8] = include_bytes!("../../custom_models/ocr/ppocr_v4_rec.onnx");
+const KEYS: &str = include_str!("../../custom_models/ocr/ppocr_keys_v1.txt");
+const FILES: [&str; 3] = [
+    "ppocr_v4_det.onnx",
+    "ppocr_v4_rec.onnx",
+    "ppocr_keys_v1.txt",
+];
+
+struct Models {
+    detector: Session,
+    recognizer: Session,
+    keys: Vec<String>,
+}
+
 pub struct SherpaOcr {
     config: OcrConfig,
     models_dir: PathBuf,
-    ready: bool,
+    models: Mutex<Option<Models>>,
 }
 
 impl SherpaOcr {
     pub fn new(models_dir: PathBuf, config: OcrConfig) -> Self {
-        let ocr = Self {
+        Self {
             config,
             models_dir,
-            ready: false,
-        };
+            models: Mutex::new(None),
+        }
+    }
 
-        std::thread::spawn({
-            let models_dir = ocr.models_dir.clone();
-            let config = ocr.config.clone();
-            move || {
-                if let Err(e) = Self::initialize_static(&models_dir, &config) {
-                    error!("Error inicializando sherpa-onnx OCR: {}", e);
+    fn load(&self) -> Result<Models> {
+        let paths = FILES.map(|name| self.models_dir.join(name));
+        let custom = paths.iter().any(|path| path.exists());
+        if custom && !paths.iter().all(|path| path.is_file()) {
+            bail!(
+                "Modelos OCR personalizados incompletos; se necesitan los tres archivos en {}",
+                self.models_dir.display()
+            );
+        }
+        let mut builder = crate::onnx_runtime::builder(self.config.num_threads)?;
+        let detector = if custom {
+            builder.commit_from_file(&paths[0])
+        } else {
+            builder.commit_from_memory(DET)
+        }
+        .map_err(|e| anyhow!("Modelo OCR de detección: {e}"))?;
+        let mut builder = crate::onnx_runtime::builder(self.config.num_threads)?;
+        let recognizer = if custom {
+            builder.commit_from_file(&paths[1])
+        } else {
+            builder.commit_from_memory(REC)
+        }
+        .map_err(|e| anyhow!("Modelo OCR de reconocimiento: {e}"))?;
+        let key_text = if custom {
+            std::fs::read_to_string(&paths[2])?
+        } else {
+            KEYS.to_owned()
+        };
+        let mut keys = vec![String::new()]; // CTC blank index 0
+        keys.extend(key_text.lines().map(str::to_owned));
+        keys.push(" ".into());
+        if keys.len() < 3 {
+            bail!("Diccionario de reconocimiento OCR no válido");
+        }
+        Ok(Models {
+            detector,
+            recognizer,
+            keys,
+        })
+    }
+
+    fn recognize_image(&self, image: &RgbaImage, models: &mut Models) -> Result<Vec<TextBox>> {
+        if image.width() == 0 || image.height() == 0 {
+            bail!("La imagen está vacía");
+        }
+        let max_side = self.config.max_image_dimension.clamp(32, 3200);
+        let scale = (max_side as f32 / image.width().max(image.height()) as f32).min(1.0);
+        let w = ((image.width() as f32 * scale / 32.0).round() as u32 * 32).max(32);
+        let h = ((image.height() as f32 * scale / 32.0).round() as u32 * 32).max(32);
+        let scaled = resize(image, w, h, FilterType::Triangle);
+        let det_input = normalized(&scaled, true);
+        let tensor = Tensor::from_array(([1usize, 3, h as usize, w as usize], det_input))
+            .map_err(|e| anyhow!("{e}"))?;
+        let outputs = models
+            .detector
+            .run(ort::inputs![tensor])
+            .map_err(|e| anyhow!("Detección OCR: {e}"))?;
+        let (shape, probabilities) = outputs[0]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| anyhow!("{e}"))?;
+        if shape.len() != 4 || shape[0] != 1 || shape[1] != 1 || shape[2] <= 0 || shape[3] <= 0 {
+            bail!("Salida inesperada del detector OCR: {shape:?}");
+        }
+        let dw = shape[3] as usize;
+        let dh = shape[2] as usize;
+        if dw.checked_mul(dh) != Some(probabilities.len()) || probabilities.len() > 3200 * 3200 {
+            bail!("Dimensiones del detector OCR no válidas");
+        }
+        let mut regions = boxes(
+            probabilities,
+            dw,
+            dh,
+            self.config.detection_threshold.clamp(0.0, 1.0),
+        );
+        drop(outputs);
+        // Reading order for horizontal lines: y-band then left-to-right.
+        regions.sort_by_key(|r| (r.1 / 12, r.0));
+        let mut results = Vec::new();
+        for (x, y, width, height) in regions {
+            let pad = (height as f32 * 0.35).round() as usize;
+            let x0 = (x.saturating_sub(pad) * image.width() as usize / dw) as u32;
+            let y0 = (y.saturating_sub(pad) * image.height() as usize / dh) as u32;
+            let x1 = ((x + width + pad).min(dw) * image.width() as usize / dw) as u32;
+            let y1 = ((y + height + pad).min(dh) * image.height() as usize / dh) as u32;
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let region = crop_imm(image, x0, y0, x1 - x0, y1 - y0).to_image();
+            let rw = ((48.0 * region.width() as f32 / region.height() as f32).ceil() as u32)
+                .clamp(16, 2048);
+            let scaled = resize(&region, rw, 48, FilterType::Triangle);
+            let tensor =
+                Tensor::from_array(([1usize, 3, 48, rw as usize], normalized(&scaled, false)))
+                    .map_err(|e| anyhow!("{e}"))?;
+            let outputs = models
+                .recognizer
+                .run(ort::inputs![tensor])
+                .map_err(|e| anyhow!("Reconocimiento OCR: {e}"))?;
+            let (shape, probabilities) = outputs[0]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| anyhow!("{e}"))?;
+            if shape.len() != 3
+                || shape[0] != 1
+                || shape[2] as usize != models.keys.len()
+                || probabilities.len() % models.keys.len() != 0
+            {
+                bail!("Salida de reconocimiento OCR incompatible con el diccionario: {shape:?}");
+            }
+            let (text, confidence) = decode_ctc(probabilities, &models.keys);
+            if !text.trim().is_empty() && confidence >= self.config.recognition_threshold {
+                results.push(TextBox {
+                    text,
+                    confidence,
+                    x: x0 as i32,
+                    y: y0 as i32,
+                    width: (x1 - x0) as i32,
+                    height: (y1 - y0) as i32,
+                    angle: 0.0,
+                });
+            }
+        }
+        Ok(results)
+    }
+}
+
+fn normalized(image: &RgbaImage, detector: bool) -> Vec<f32> {
+    let n = image.width() as usize * image.height() as usize;
+    let mut chw = vec![0.0; 3 * n];
+    for (i, p) in image.pixels().enumerate() {
+        for c in 0..3 {
+            // Composite transparent images onto white before inference.
+            let a = p[3] as f32 / 255.0;
+            let v = p[c] as f32 / 255.0 * a + (1.0 - a);
+            chw[c * n + i] = if detector {
+                (v - [0.485, 0.456, 0.406][c]) / [0.229, 0.224, 0.225][c]
+            } else {
+                v * 2.0 - 1.0
+            };
+        }
+    }
+    chw
+}
+
+/// Connected components of the DB detector's foreground mask.
+fn boxes(prob: &[f32], w: usize, h: usize, threshold: f32) -> Vec<(usize, usize, usize, usize)> {
+    let mut visited = vec![false; prob.len()];
+    let mut regions = Vec::new();
+    for start in 0..prob.len() {
+        if visited[start] || !prob[start].is_finite() || prob[start] <= threshold {
+            continue;
+        }
+        visited[start] = true;
+        let mut q = VecDeque::from([start]);
+        let (mut x0, mut x1, mut y0, mut y1) = (start % w, start % w, start / w, start / w);
+        while let Some(i) = q.pop_front() {
+            let (x, y) = (i % w, i / w);
+            x0 = x0.min(x);
+            x1 = x1.max(x);
+            y0 = y0.min(y);
+            y1 = y1.max(y);
+            for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                    let j = ny * w + nx;
+                    if !visited[j] && prob[j].is_finite() && prob[j] > threshold {
+                        visited[j] = true;
+                        q.push_back(j);
+                    }
                 }
             }
-        });
-
-        ocr
+        }
+        if x1 - x0 + 1 >= 4 && y1 - y0 + 1 >= 4 {
+            regions.push((x0, y0, x1 - x0 + 1, y1 - y0 + 1));
+        }
+        if regions.len() >= 1024 {
+            break;
+        }
     }
+    regions
+}
 
-    fn initialize_static(models_dir: &Path, _config: &OcrConfig) -> Result<()> {
-        let det_path = models_dir.join("ppocr_v4_det.onnx");
-        let rec_path = models_dir.join("ppocr_v4_rec.onnx");
-        let keys_path = models_dir.join("ppocr_keys_v1.txt");
-
-        if !det_path.exists() {
-            return Err(anyhow!(
-                "Modelo de detección no encontrado: {}",
-                det_path.display()
-            ));
+fn decode_ctc(probabilities: &[f32], keys: &[String]) -> (String, f32) {
+    let mut text = String::new();
+    let mut last = usize::MAX;
+    let (mut count, mut total) = (0usize, 0.0f32);
+    for step in probabilities.chunks_exact(keys.len()) {
+        let Some((id, &score)) = step
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.is_finite())
+            .max_by(|a, b| a.1.total_cmp(b.1))
+        else {
+            continue;
+        };
+        if id != 0 && id != last {
+            text.push_str(&keys[id]);
+            total += score;
+            count += 1;
         }
-        if !rec_path.exists() {
-            return Err(anyhow!(
-                "Modelo de reconocimiento no encontrado: {}",
-                rec_path.display()
-            ));
-        }
-        if !keys_path.exists() {
-            return Err(anyhow!(
-                "Archivo de claves no encontrado: {}",
-                keys_path.display()
-            ));
-        }
-
-        info!(
-            "Modelos OCR encontrados: det={}, rec={}, keys={}",
-            det_path.display(),
-            rec_path.display(),
-            keys_path.display()
-        );
-        info!("sherpa-onnx OCR modelos verificados (implementación real pendiente)");
-        Ok(())
+        last = id;
     }
-
-    fn _ensure_initialized(&mut self) -> Result<()> {
-        if self.ready {
-            return Ok(());
-        }
-
-        Self::initialize_static(&self.models_dir, &self.config)?;
-        self.ready = true;
-        Ok(())
-    }
+    (text, if count > 0 { total / count as f32 } else { 0.0 })
 }
 
 impl OcrEngine for SherpaOcr {
     fn name(&self) -> &'static str {
-        "sherpa-onnx PP-OCRv4"
+        "PP-OCRv4 (ONNX Runtime)"
     }
-
     fn is_ready(&self) -> bool {
-        self.ready
+        // Runtime errors are surfaced by recognize(), not hidden in the UI.
+        let paths = FILES.map(|name| self.models_dir.join(name));
+        (!paths.iter().any(|path| path.exists()) || paths.iter().all(|path| path.is_file()))
+            && crate::onnx_runtime::environment().is_ok()
     }
-
-    fn recognize(&self, _image: &ImageBuffer<Rgba<u8>, Vec<u8>>) -> Result<OcrResult> {
+    fn recognize(&self, image: &RgbaImage) -> Result<OcrResult> {
         let start = Instant::now();
-
-        warn!("OCR real no implementado aún - usando mock");
-
-        let processing_time = start.elapsed().as_millis() as u64;
-
+        let mut models = self.models.lock();
+        if models.is_none() {
+            *models = Some(self.load()?);
+        }
+        let boxes = self.recognize_image(image, models.as_mut().unwrap())?;
+        let confidence = if boxes.is_empty() {
+            0.0
+        } else {
+            boxes.iter().map(|b| b.confidence).sum::<f32>() / boxes.len() as f32
+        };
+        let text = boxes
+            .iter()
+            .map(|b| b.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
         Ok(OcrResult {
-            text: "Texto detectado (mock)".to_string(),
-            confidence: 0.95,
-            boxes: vec![TextBox {
-                text: "Texto detectado (mock)".to_string(),
-                confidence: 0.95,
-                x: 10,
-                y: 10,
-                width: 200,
-                height: 30,
-                angle: 0.0,
-            }],
-            processing_time_ms: processing_time,
+            text,
+            confidence,
+            boxes,
+            processing_time_ms: start.elapsed().as_millis() as u64,
         })
     }
-
     fn recognize_with_regions(
         &self,
-        image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
+        image: &RgbaImage,
         regions: &[(i32, i32, i32, i32)],
     ) -> Result<Vec<OcrResult>> {
-        let mut results = Vec::new();
-
-        for (x, y, w, h) in regions {
-            let region =
-                image::imageops::crop_imm(image, *x as u32, *y as u32, *w as u32, *h as u32);
-            let region_img = region.to_image();
-
-            match self.recognize(&region_img) {
-                Ok(result) => results.push(result),
-                Err(e) => {
-                    warn!("Error OCR en región ({},{},{},{}): {}", x, y, w, h, e);
-                    results.push(OcrResult {
-                        text: String::new(),
-                        confidence: 0.0,
-                        boxes: vec![],
-                        processing_time_ms: 0,
-                    });
+        regions
+            .iter()
+            .map(|&(x, y, w, h)| {
+                if x < 0
+                    || y < 0
+                    || w <= 0
+                    || h <= 0
+                    || (x as u32).saturating_add(w as u32) > image.width()
+                    || (y as u32).saturating_add(h as u32) > image.height()
+                {
+                    bail!("Región OCR fuera de los límites de la imagen");
                 }
-            }
-        }
-
-        Ok(results)
+                let region = crop_imm(image, x as u32, y as u32, w as u32, h as u32).to_image();
+                let mut result = self.recognize(&region)?;
+                for b in &mut result.boxes {
+                    b.x += x;
+                    b.y += y;
+                }
+                Ok(result)
+            })
+            .collect()
     }
-
     fn shutdown(&self) {
-        info!("SherpaOcr apagado");
+        self.models.lock().take();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
     #[test]
-    fn test_sherpa_creation() {
+    fn ctc_collapses_repeats_and_blank() {
+        let keys = vec!["".into(), "A".into(), "B".into()];
+        let prob = [
+            0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
+        ];
+        assert_eq!(decode_ctc(&prob, &keys), ("AAB".into(), 1.0));
+    }
+    #[test]
+    fn real_ocr_distinct_images() {
         let ocr = SherpaOcr::new(
-            PathBuf::from("assets/models/ocr"),
+            Path::new("nonexistent-ocr-models").into(),
             crate::settings::OcrSettings::default().into(),
         );
-        assert_eq!(ocr.name(), "sherpa-onnx PP-OCRv4");
+        let img_a = image::load_from_memory(include_bytes!("../../tests/fixtures/ocr-rocan.png"))
+            .unwrap()
+            .to_rgba8();
+        let img_b = image::load_from_memory(include_bytes!("../../tests/fixtures/ocr-hola.png"))
+            .unwrap()
+            .to_rgba8();
+        let a = ocr.recognize(&img_a).unwrap();
+        let b = ocr.recognize(&img_b).unwrap();
+        assert_eq!(a.text, "ROCAN 4827");
+        assert_eq!(b.text, "Hola mundo 9135");
+        assert!(a.confidence > 0.7 && b.confidence > 0.7);
     }
 }

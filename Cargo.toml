@@ -40,14 +40,14 @@ egui_extras = "0.29"
 # egui-notify = "0.6"
 
 # Traducción offline
-pyo3 = { version = "0.23", features = ["extension-module", "abi3-py38"], optional = true }
-ort = { version = "2.0.0-rc.15", features = ["load-dynamic"], optional = true }
+pyo3 = { version = "0.23", features = ["auto-initialize", "abi3-py38"], optional = true }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "load-dynamic", "api-23"], optional = true }
 tokenizers = { version = "0.20", optional = true }
 
 # OCR
 # Pin exacto: el build.rs de sherpa-onnx-sys 1.13.8 descarga las librerías
 # nativas prebuilt de la plataforma; fijar versión para builds reproducibles.
-sherpa-onnx = { version = "=1.13.8", optional = true }
+
 
 # Detección de idioma
 lingua = { version = "1.8", features = ["bokmal"] }
@@ -55,6 +55,7 @@ lingua = { version = "1.8", features = ["bokmal"] }
 # Utilidades
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+sha2 = "0.10"
 rmp-serde = "1.1"
 dirs = "5.0"
 directories = "5.0"
@@ -111,18 +112,18 @@ strip = true
 opt-level = 3
 
 [features]
-default = ["argos-translate", "opus-onnx", "sherpa-ocr", "global-hotkeys", "camera"]
+default = ["opus-onnx", "sherpa-ocr", "global-hotkeys", "camera"]
 argos-translate = ["pyo3"]
 opus-onnx = ["ort", "tokenizers"]
-sherpa-ocr = ["sherpa-onnx"]
+sherpa-ocr = ["ort"] # historical feature name; actual PP-OCRv4 inference via ONNX Runtime
 global-hotkeys = ["global-hotkey"]
 camera = ["arboard"]
 
 # Feature para build mínimo en CI - solo core GUI + hotkeys + clipboard
-ci = ["global-hotkeys", "camera", "sherpa-ocr"]
+ci = ["global-hotkeys", "camera", "sherpa-ocr", "opus-onnx"]
 
 # Build Android (sin pyo3/global-hotkey: backends mock, UI táctil)
-android = []
+android = ["sherpa-ocr", "opus-onnx"]
 
 # Patch para fix de ab_glyph 0.2.32 - comentado temporalmente
 # [patch.crates-io]

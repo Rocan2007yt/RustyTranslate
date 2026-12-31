@@ -1,0 +1,902 @@
+[
+  {
+    "pair": "ar-en",
+    "repo": "Xenova/opus-mt-ar-en",
+    "revision": "09c7556866400dcc53562ba8d7035119e7d9a2c1",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 51790238,
+        "sha256": "d9b0d612acff86cf87634b49bda566d1ef39b312837de549786ea18fecefc708"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 58723930,
+        "sha256": "66f2be0af1ad3d875315f7e8ad2de4f8248fba75dc7173b1a93bf48023041e80"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 6734647,
+        "sha256": "86c78b55d2428e4479e21ce4c27266f7c5e1d52bcabcadff29bfda77f6ad3200"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "451ee0da95b01fe58d78f05c47e9ad89f0a17a4c03dcecb389136a12248ef9aa"
+      }
+    ]
+  },
+  {
+    "pair": "de-en",
+    "repo": "Xenova/opus-mt-de-en",
+    "revision": "399dfd68706739fffd503f876093e455ae268a06",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 49366942,
+        "sha256": "4cedda8f8c89b72a42b3c6cd1e7a27f2de24457093e3bf80cb3e46829641fcd8"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 56281702,
+        "sha256": "e44c1c4b50e8f51e49d4d5e54a9af1550dc74763d4023644a38af62611e6efc9"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 5498450,
+        "sha256": "8e0fcf45621ea87fa680c7f9969c37a7f819c1f4c7658a2e6e0879b866a14b17"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "6754743ec4754957d8552dad869d1314f3af6626b67446ec4cebe5e2fbaa0fc4"
+      }
+    ]
+  },
+  {
+    "pair": "de-es",
+    "repo": "Xenova/opus-mt-de-es",
+    "revision": "d339419ee3bda301bdcd00249d4436b74664ee7e",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 51005342,
+        "sha256": "54a64cdcdef126647fe4922b33744f6643982084ee0a58b6d441bec5d17f7deb"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 57932902,
+        "sha256": "fbb646ec2d7c749e4fbd474ab2001e9e32c429611e138419a26e25d3e95e8f8c"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 5944958,
+        "sha256": "da29e101fb1b189976f017d7c21f87d2435f2c49f6fdd46ea83999d6443f3f5d"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "64212746d9d77ad818ecb47faaa04678aa1b21f85153ca2c11ef6086bd0cfc0f"
+      }
+    ]
+  },
+  {
+    "pair": "en-ar",
+    "repo": "Xenova/opus-mt-en-ar",
+    "revision": "034a684356c19021a187cda4d7f823298b913921",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 51773854,
+        "sha256": "53c354d87ced44b39085fe8a46a25f09ea4578d442dbce9663f3977228f8a04e"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 58707418,
+        "sha256": "94e6bdf90866151787d014b7b77be0adb0f036418ee04d235ec01238aa8426b9"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 6748848,
+        "sha256": "109bb62e1c598287f5960616c869e15be54785a3c2906903dafe044241d50b61"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1389,
+        "sha256": "8135d646cd810090349e8833b7ba593ac3b72d632f8858cb34925bdbcb6a1bea"
+      }
+    ]
+  },
+  {
+    "pair": "en-de",
+    "repo": "Xenova/opus-mt-en-de",
+    "revision": "1ca130c44c4c5441ef16d48aae521a424ab644f7",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 49366942,
+        "sha256": "15834b45fabd2dfb8c6c029b3ca3e7289aeefd90ece798ce42bcf548d1bd3b8d"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 56281702,
+        "sha256": "75ef79aa9bde9e3dce9ca584c29507be5f464973f6c600c89ff419bc8de29ebc"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 5498450,
+        "sha256": "8e0fcf45621ea87fa680c7f9969c37a7f819c1f4c7658a2e6e0879b866a14b17"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1411,
+        "sha256": "517955ebf66cd6523f9982851dd41771b74fb2d9c00b4933ba2922ac7a63336f"
+      }
+    ]
+  },
+  {
+    "pair": "en-es",
+    "repo": "Xenova/opus-mt-en-es",
+    "revision": "4b002a4c7edd54a7ced58877258b87f7efd3f892",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 52899742,
+        "sha256": "03434edd1147e6c49e22066e9dc5888235e99cc35a6711d1c4ea5b06455d5da9"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 59842102,
+        "sha256": "2b45074cc819f1d901e40510d7bc0781d99327d16c7eca04518c4ee0c3d6ba10"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 6262682,
+        "sha256": "285eb29e7155ee48851a77960797813f86a125f70d2c1a124f613f1fbd2b19c3"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1468,
+        "sha256": "499eae1f97eeba63172fc884f92fd727ae803b7ceb79c0f653aa4b011152af2f"
+      }
+    ]
+  },
+  {
+    "pair": "en-fr",
+    "repo": "Xenova/opus-mt-en-fr",
+    "revision": "28726206f80896b90035bd99cccd5cc1e151f916",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 50090398,
+        "sha256": "0a81bdba62f53223740a8c6c6f58e716eba8ea1f92dfa569caf27ed5e3b6a0f7"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 57010810,
+        "sha256": "bdacc5f38e4d2b805a2fc9f38cf43844cdea56666e735137dbacf2a54a785257"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 5637839,
+        "sha256": "8391785c1a2139e7af4678571ccd8dc654ecbb72e4be186940f65d7c604f0246"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1411,
+        "sha256": "b522b73fcc86f77981349c1df2a2e041eed0dbcbea4acf2635019cf21d51ffc0"
+      }
+    ]
+  },
+  {
+    "pair": "en-it",
+    "repo": "Xenova/opus-mt-en-it",
+    "revision": "075406e3c8c2c30634d4a1bd8f00c21d9e162011",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 60597150,
+        "sha256": "b51c5110c7ba356ef01ee400d427afe162e657de1d7a2e9a40deedd811b49e6f"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 67599646,
+        "sha256": "d5c77fd7f60eebdf81d3f6f6fecd8e6804529cbcbecc2bb742fd60f225e2cf3e"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 7904597,
+        "sha256": "fb93411d5198eb85753bbd68e9ac24ccb42071003214851b2f37c81f2ea50416"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "1cf40ab3aa16e8b6ea7c9766981de1da705a161564c0d5ad187c1e62e5c8ee85"
+      }
+    ]
+  },
+  {
+    "pair": "en-ja",
+    "repo": "Xenova/opus-mt-en-jap",
+    "revision": "9d418190be3aa945eae5bab1bd96bc5e349ad784",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 43312542,
+        "sha256": "4062a86cbec1d388e779294f07b784179d87a648c90771e94879b3a28cd96be7"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 50180002,
+        "sha256": "2b0d117484d2bb22113428f0ab39b24ae3e753d1986ae399c22ff9f102e106b9"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 5068572,
+        "sha256": "240dd3befcfb8727158fb23fbc8a94a41e5b827ad486601ea0805c17fb9f6fd9"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1377,
+        "sha256": "4f2efbf2376779f8e2a4cbb55f9eed3a21779d0e5d4a29cba76b30ea302374a2"
+      }
+    ]
+  },
+  {
+    "pair": "en-nl",
+    "repo": "Xenova/opus-mt-en-nl",
+    "revision": "c3a0541231a7329b4492809fc2bd7ab7d2ceb0bc",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 53937565,
+        "sha256": "0febb990f8ca8ed9fd3e0017dfcb55ec5293999f20ead81d2bb4370e9e3120ff"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 60888033,
+        "sha256": "e9d1474106c1bdf8aaf236eb7ace8a29edf6fee655c583132f521e5b63ccbf97"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 6433167,
+        "sha256": "c6b55d9ac70b2a566f0307c6f80d3136fb839ed8e70bb16186324747df58668b"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "3469caf791a6a038451e418d4254434087c94afc7d9676c03d38b9c64ce258c5"
+      }
+    ]
+  },
+  {
+    "pair": "en-pt",
+    "repo": "Xenova/opus-mt-en-ROMANCE",
+    "revision": "9d2ba69ac80c8e8453c3d9a1e2323a0e7b8ca3cd",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 52899742,
+        "sha256": "b4ddfd9338ba3d7c6b9c2d1410ed94fb7e06741226918cef6148031101bbd019"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 59842102,
+        "sha256": "ec98bfea479f392987bc0eb5696dbf9b042556144c9da249688b54b462a068bc"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 6117691,
+        "sha256": "31cabbd7e3857f21bcde266b0e84585ef3282133acce42d3765e8f31cb5f4040"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1508,
+        "sha256": "dc4f6f9ffbbf1196ff9e8329e5666fe190aef1b1c6806649d86b962b9bde292c"
+      }
+    ],
+    "target_prefix": ">>pt<<"
+  },
+  {
+    "pair": "en-ru",
+    "repo": "Xenova/opus-mt-en-ru",
+    "revision": "e050376e960175e8ddc5cff85025dc8436cddd68",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 51628446,
+        "sha256": "97f28d8295d231b7da721ded06fa8c034787df2122cd8f85b904abdc4d15bd53"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 58560874,
+        "sha256": "7e4e602c31130176b086cd4bf31d6d08d44a6a367617e910870e0ea3e5408574"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 7205388,
+        "sha256": "981cd3d9fef6bb4dda8082afda716b65deb6717cb3ef35ac0b57002c09dec2bb"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "db16bf0ea7bac239273214c3b9ab44577884227371a9a25e0191b7baf8d6f167"
+      }
+    ]
+  },
+  {
+    "pair": "en-zh",
+    "repo": "Xenova/opus-mt-en-zh",
+    "revision": "046f55aec303cdee3e0318604406d4df20f1e8ea",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 52899742,
+        "sha256": "d3b7912bf6a9bd27e4c074c2df91d4ff3d5b4bc5f7f6c8d7cc9c805c98fbafee"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 59842102,
+        "sha256": "2c66a3981099b40edbb3a0d65e015d05964d42fecb9780f8422776eff5939112"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 6380952,
+        "sha256": "d0c7da27056e8f42adce9e76d8e792e5daa64e15f5acd2e7aabf0121877dd4c1"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1503,
+        "sha256": "4727d1229a04f95bf6f39abf949d8080615433d99d6ebd85f81c09edd247d5fa"
+      }
+    ]
+  },
+  {
+    "pair": "es-de",
+    "repo": "Xenova/opus-mt-es-de",
+    "revision": "7f493e4b81b684478396f37de4c1ebc28ecd5855",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 51005342,
+        "sha256": "bb5765b2b22eb48c2865c65098558cfd7e45a45f2f20aafb1cdc85a1f65c4de3"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 57932902,
+        "sha256": "0c03bc4be5894719d6eb8ed94e0b2874bcc7d3ef643cf1758c0441de8814d3d3"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 5944958,
+        "sha256": "da29e101fb1b189976f017d7c21f87d2435f2c49f6fdd46ea83999d6443f3f5d"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "269706ddaecabd11da6c6505e6b6b617a7ee06deb5cf3bc59ac65ca302c7994b"
+      }
+    ]
+  },
+  {
+    "pair": "es-en",
+    "repo": "Xenova/opus-mt-es-en",
+    "revision": "eadfd7c658a9d8929ac3b8e996b68a68e2c7d480",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 52899742,
+        "sha256": "c01e70f8455efc350831aa2af7ed187b16829241f0018ba07d1ba643a391bc18"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 59842102,
+        "sha256": "d518f1f0041b2831f0aeb5a087cf899742cd9d4b574f6b98ad9f816b8c06925b"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 6262682,
+        "sha256": "285eb29e7155ee48851a77960797813f86a125f70d2c1a124f613f1fbd2b19c3"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1433,
+        "sha256": "fab3a7f93185bc5aa7b419f6a1e6e74d98c8f2a506c94493d3019bf46da3478d"
+      }
+    ]
+  },
+  {
+    "pair": "es-fr",
+    "repo": "Xenova/opus-mt-es-fr",
+    "revision": "3bef5f612825d503f6fb85e0527a1fe30f2578c2",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 57928094,
+        "sha256": "f2c497ebe1c3eadb329b8f36b250e7f87f9a327f46615dc5637492702cd0d2af"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 64909738,
+        "sha256": "6181188095a4a158ca3d7046127d7b8965984680e52ea9c0d50eb919221a43b5"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 7583355,
+        "sha256": "af3d7f6d5225f092ef551d182b99866decac113fba0b4bfc820d505e376fc9ad"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "5125afd086d77211f5a6fe09a24899b8d94e71acdf6dce6e91026053c43332e0"
+      }
+    ]
+  },
+  {
+    "pair": "es-it",
+    "repo": "Xenova/opus-mt-es-it",
+    "revision": "596c67cda7cb919f0d67221f3a31bd7df79f19d0",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 49843102,
+        "sha256": "9e4ba8017de817880e4ad24712015e5935147479d01c25af757af24d61e3fab0"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 56761582,
+        "sha256": "0a15be5a59252410b8b4f4b50cbee45f713ff1f60b964aa07e396987bbc9a108"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 5711996,
+        "sha256": "157d59dd3f76ccb4b4fde84d42c518732dcceefd861a75c6fd507c580646459c"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "f26e937b831afa67c9c7476a18eeb0de132766b8d8ec607e225f00382e8d6c2d"
+      }
+    ]
+  },
+  {
+    "pair": "fr-en",
+    "repo": "Xenova/opus-mt-fr-en",
+    "revision": "6b166a182780e118c997879d0ad5be4b53671644",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 50090398,
+        "sha256": "e727cb26ac6bf816394c49671af69c9ae5798868fed1e40849872415dffc1772"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 57010810,
+        "sha256": "8c5a0c5d113a1c4c5ae46e014aacf770f3bff2109fe8b74ead6aae5c5f408ffc"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 5637839,
+        "sha256": "8391785c1a2139e7af4678571ccd8dc654ecbb72e4be186940f65d7c604f0246"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1411,
+        "sha256": "6c2851f154d7b88c7767e4fdcf8a5694a36a456bfa6cbcde1b13fdbade3b56f6"
+      }
+    ]
+  },
+  {
+    "pair": "fr-es",
+    "repo": "Xenova/opus-mt-fr-es",
+    "revision": "962338be51033b548c13dbb6f4da3ddb8c8aba0e",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 57928094,
+        "sha256": "946954149b0179a0fb60145a3ed85da2f58868ef2e6a442a1cb4301563b70ac3"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 64909738,
+        "sha256": "733e93de273f0bfc483e37d66125aefae7525f91e6e10bd2d480b7f831301348"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 7583355,
+        "sha256": "af3d7f6d5225f092ef551d182b99866decac113fba0b4bfc820d505e376fc9ad"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "20fb838043a5bd522abc2582149dfa2a0e45debe298098ef147b4b525de4a2c0"
+      }
+    ]
+  },
+  {
+    "pair": "it-en",
+    "repo": "Xenova/opus-mt-it-en",
+    "revision": "fd0b89b9c052adc1f2f64152f555aa17353728be",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 60773278,
+        "sha256": "a025d2d85c90da23880116b67175e43e71921d8d2bf446b9f1eacdc86015aa4c"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 67777150,
+        "sha256": "203bac7b98e438e65e1ddfcbec254ffb6811e6a8f4f71e93517ca9550323bf6e"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 7942314,
+        "sha256": "c19e1dac8287ec5c5d47a0d81be5e0fd11755666b996c764ef4d13bb8117e3a2"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "4b82a23b7a91b213a934db70d0a33712a739fdd7c5686b02d89642d7dcfc7ac4"
+      }
+    ]
+  },
+  {
+    "pair": "it-es",
+    "repo": "Xenova/opus-mt-it-es",
+    "revision": "0eba27fe6da2208231ea5e7047b0f62241ffc2bb",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 49843102,
+        "sha256": "3e0ef961235dc192d99555fe015ac0c28c0a93d006e98e6050a13dc45f45bb88"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 56761582,
+        "sha256": "c77b7e7d45534fa3d21687864ce947d299f8739a52e38d26f2e54b7475b01798"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 5711996,
+        "sha256": "157d59dd3f76ccb4b4fde84d42c518732dcceefd861a75c6fd507c580646459c"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "d5ab0dee386c08e3d6cc7c497a08a663f7da3dfcbe7356e3faf47f4517d0fe88"
+      }
+    ]
+  },
+  {
+    "pair": "ja-en",
+    "repo": "Xenova/opus-mt-ja-en",
+    "revision": "1a906cfaaf7c8f4193f67f5885c082aa6dbd9d16",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 50705822,
+        "sha256": "345262b16bcdda1468b0f3380c112b7ce79f731176b4b1d21f6edd5b2ae0d25c"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 57631042,
+        "sha256": "ec639efdbb8dd9a5c458ab3aeeaee34402b21200eb9c24a95a32a16f0bb22d66"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 5991485,
+        "sha256": "770ff2855437cf44f1f110550c5a9dca773253a167aeac36076b2073d259aa3b"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "d35476f1d3858883feec67e5a63ddc387452a70fda9c8e26db99c71aa2ad6a34"
+      }
+    ]
+  },
+  {
+    "pair": "ko-en",
+    "repo": "Xenova/opus-mt-ko-en",
+    "revision": "d9fa1ac6008242100fecb4fff9b0a5917a1be81f",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 52899741,
+        "sha256": "210e1d2cb5b457cdeeffe288099cc9d1df9f13c35dc3d39fde4ba252af877380"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 59842101,
+        "sha256": "0c961ea33a62ea84e73c9ec94c0737e65d06b5f73a7d0398b018fbbb7262d929"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 6487044,
+        "sha256": "147a41edd62b08c79be8cfe6d3102ad19d8a964ac061b4bd6840ac45d0112011"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1389,
+        "sha256": "8260080db48141328ae198ede2b25483fa4a6f46dc2859784d6e21c188865e43"
+      }
+    ]
+  },
+  {
+    "pair": "nl-en",
+    "repo": "Xenova/opus-mt-nl-en",
+    "revision": "82c42d95d1508037cbe7172d85fd4e940a2f3584",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 53937566,
+        "sha256": "7b8b1e9071bed8e2394e3bd2f65b952700b1dd1293d087141134c8bac018653b"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 60888034,
+        "sha256": "d70da1130c5a0746f8f18081854511b5a0671e563a56b4dd7870b2eb922944cc"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 6433167,
+        "sha256": "c6b55d9ac70b2a566f0307c6f80d3136fb839ed8e70bb16186324747df58668b"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "e03f36d5475954f1c09b08d0da68d6ea06a051e299a399e740554ed768d2a99c"
+      }
+    ]
+  },
+  {
+    "pair": "pl-en",
+    "repo": "Xenova/opus-mt-pl-en",
+    "revision": "aeaf0e003b045248c28a559a5ce6027b54ebdaba",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 52095390,
+        "sha256": "2416eb3c6db52a2d116539bf673b596e6a3d1453153b17778e85c9f55249c832"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 59031466,
+        "sha256": "a459f0f27fcb96752c6b2c7cc14e576fe2049247c5dc310283fb783cce6908ca"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 6118576,
+        "sha256": "788e7e69a1dcb862ced197e440581bfcb672b37173dd0c5ff55649c7c8394f74"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "98ccffdad4d25169e4621b05b70824b93855fcc1ac9e917a6faef0ead4d6c799"
+      }
+    ]
+  },
+  {
+    "pair": "pt-en",
+    "repo": "Xenova/opus-mt-ROMANCE-en",
+    "revision": "f60feaabe8bb435a5871e7702b25f53a01e770f8",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 52899741,
+        "sha256": "13750ba31ee80c88f6bbb28aa03320674c50394efb95f791d5c4f5c8894232bf"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 59842101,
+        "sha256": "955cc7be5a942ddef39e9721b7abd888837f41ba65983a86eb428b1bbf23e05c"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 6120151,
+        "sha256": "34979cc78f4dfa92f7b39ad8f0d4068dc7d1be61940f09db5ac77818e013bd99"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1361,
+        "sha256": "df1876a346b1852ef4590bc74c6e180eb2ba10193cf2bded24c31876f357d83c"
+      }
+    ]
+  },
+  {
+    "pair": "ru-en",
+    "repo": "Xenova/opus-mt-ru-en",
+    "revision": "afe8c6c738ec81b6d033fd8f44f9678a639a7c67",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 51628446,
+        "sha256": "c10df0466540534bb70c4402d539c349b8bfa9968184cad89f51408cf13e7eb7"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 58560874,
+        "sha256": "d880abf58612013815554ef55c98d0f28b68190b2cb6f65c39d6e834f51dda8c"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 7205388,
+        "sha256": "981cd3d9fef6bb4dda8082afda716b65deb6717cb3ef35ac0b57002c09dec2bb"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "60dc7d0906dbe42a1d740cdd7e84ce1534685b81fbe16005a0301adac69086ce"
+      }
+    ]
+  },
+  {
+    "pair": "tr-en",
+    "repo": "Xenova/opus-mt-tr-en",
+    "revision": "78247f41f354af036d24e6f0f8a3d02c6806f96e",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 51562398,
+        "sha256": "b9b73903b99de7303f3c465b335a9cb695ba6c9c93ef527064f5fe2cf7a3235f"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 58494310,
+        "sha256": "70a8a968a4fe8cbf75733fb287957e53c204f17513ff7445e5a68e66874f1ec4"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 6123578,
+        "sha256": "1aef432629956f2df4e06b2c7e703daaddcaf0c23ab45c7bfd5d253be954f32f"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1376,
+        "sha256": "c7997f0312362bd4b67b8f5184dd0ce9a09a8c6bfe76bddd1f7c5d1c58966fe0"
+      }
+    ]
+  },
+  {
+    "pair": "zh-en",
+    "repo": "Xenova/opus-mt-zh-en",
+    "revision": "39d480d52a9ea3065a1f117adfe4dbc55de10e6f",
+    "files": [
+      {
+        "name": "encoder_model_quantized.onnx",
+        "remote": "onnx/encoder_model_quantized.onnx",
+        "size": 52899742,
+        "sha256": "84d5e171b626bc8b6b220d022ac58696e9528c25deeacca62b5cbf4364547a99"
+      },
+      {
+        "name": "decoder_model_quantized.onnx",
+        "remote": "onnx/decoder_model_quantized.onnx",
+        "size": 59842102,
+        "sha256": "debcc3054b9ff9aaed972bd6e251a459abe1e2f1402da1efa63163dc2f46ef73"
+      },
+      {
+        "name": "tokenizer.json",
+        "remote": "tokenizer.json",
+        "size": 6381339,
+        "sha256": "b306d0301cf280bfd647d7067b5ade2a97b987e6d678df110703c002433643ff"
+      },
+      {
+        "name": "config.json",
+        "remote": "config.json",
+        "size": 1389,
+        "sha256": "293d318fce41dbf04114eac45037bb88a32d7c4ee21011a75e24a8b98ca45ad1"
+      }
+    ]
+  }
+]

@@ -37,8 +37,8 @@ impl ArgosBackend {
         }
 
         Python::with_gil(|py| {
-            py.import("argos.translate")?;
-            py.import("argos.package")?;
+            py.import("argostranslate.translate")?;
+            py.import("argostranslate.package")?;
             *initialized = true;
             info!("Python argos-translate inicializado");
             Ok(())
@@ -65,11 +65,11 @@ impl ArgosBackend {
 
         let model_path_str = model_path.to_string_lossy().to_string();
 
-        let package = py.import("argos.package")?;
+        let package = py.import("argostranslate.package")?;
         let install_from_path = package.getattr("install_from_path")?;
         install_from_path.call1((model_path_str,))?;
 
-        let translate = py.import("argos.translate")?;
+        let translate = py.import("argostranslate.translate")?;
         let get_translator = translate.getattr("get_translation_from_codes")?;
         let translator = get_translator.call1((from.code(), to.code()))?;
 

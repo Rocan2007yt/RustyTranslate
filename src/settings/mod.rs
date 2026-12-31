@@ -82,6 +82,9 @@ impl AppSettings {
     }
 
     fn config_dir() -> Result<PathBuf> {
+        if let Some(root) = std::env::var_os("RUSTYTRANSLATE_DATA_DIR") {
+            return Ok(PathBuf::from(root).join("config"));
+        }
         let proj_dirs = Self::project_dirs()?;
         let new_dir = proj_dirs.config_dir().to_path_buf();
         if let Some(legacy) = Self::legacy_project_dirs() {
@@ -91,6 +94,9 @@ impl AppSettings {
     }
 
     pub fn data_dir() -> Result<PathBuf> {
+        if let Some(root) = std::env::var_os("RUSTYTRANSLATE_DATA_DIR") {
+            return Ok(PathBuf::from(root).join("data"));
+        }
         let proj_dirs = Self::project_dirs()?;
         let new_dir = proj_dirs.data_dir().to_path_buf();
         if let Some(legacy) = Self::legacy_project_dirs() {
@@ -99,7 +105,20 @@ impl AppSettings {
         Ok(new_dir)
     }
 
+    /// Model files are loaded from the user data directory, never a build-machine path.
+    pub fn models_dir() -> PathBuf {
+        if let Some(path) = std::env::var_os("RUSTYTRANSLATE_MODELS_DIR") {
+            return path.into();
+        }
+        Self::data_dir()
+            .unwrap_or_else(|_| PathBuf::from("RustyTranslate"))
+            .join("models")
+    }
+
     pub fn cache_dir() -> Result<PathBuf> {
+        if let Some(root) = std::env::var_os("RUSTYTRANSLATE_DATA_DIR") {
+            return Ok(PathBuf::from(root).join("cache"));
+        }
         let proj_dirs = Self::project_dirs()?;
         let new_dir = proj_dirs.cache_dir().to_path_buf();
         if let Some(legacy) = Self::legacy_project_dirs() {
@@ -161,7 +180,7 @@ impl Default for OcrSettings {
             detection_threshold: 0.3,
             recognition_threshold: 0.7,
             max_image_dimension: 3200,
-            use_gpu: true,
+            use_gpu: false, // CPU runtime is bundled on every platform
             num_threads: 4,
             language: None,
         }
@@ -366,11 +385,8 @@ impl ModelManager {
 
     fn parse_argos_filename(&self, filename: &str) -> Option<TranslationModel> {
         let name = filename.strip_suffix(".argosmodel")?;
-        let parts: Vec<&str> = name.split('-').collect();
-        if parts.len() != 2 {
-            return None;
-        }
-        let lang_pair = parts[1];
+        let name = name.strip_prefix("translate-")?;
+        let (lang_pair, version) = name.split_once('-')?;
         let langs: Vec<&str> = lang_pair.split('_').collect();
         if langs.len() != 2 {
             return None;
@@ -385,7 +401,7 @@ impl ModelManager {
             to_lang: langs[1].to_string(),
             filename: filename.to_string(),
             size_bytes: size,
-            version: "1.1".to_string(),
+            version: version.replace('_', "."),
             installed: true,
         })
     }
@@ -408,7 +424,7 @@ impl ModelManager {
     }
 
     pub fn is_translation_ready(&self) -> bool {
-        self.status.read().translation_ready
+        self.status.read().translation_ready || !self.opus_pairs().is_empty()
     }
 
     pub fn is_ocr_ready(&self) -> bool {
@@ -428,13 +444,52 @@ impl ModelManager {
     }
 
     pub fn get_translation_model_path(&self, from: &str, to: &str) -> Option<PathBuf> {
-        let filename = format!("translate-{}_{}-1_1.argosmodel", from, to);
-        let path = self.translation_models_dir.join(&filename);
-        if path.exists() {
-            Some(path)
-        } else {
-            None
-        }
+        self.available_translation_models
+            .iter()
+            .filter(|model| model.from_lang == from && model.to_lang == to)
+            .map(|model| self.translation_models_dir.join(&model.filename))
+            .find(|path| path.is_file())
+    }
+
+    pub fn translation_models_dir(&self) -> &std::path::Path {
+        &self.translation_models_dir
+    }
+
+    pub fn opus_pair_path(&self, from: Language, to: Language) -> Option<PathBuf> {
+        let dir = self
+            .translation_models_dir
+            .join(format!("{}-{}", from.code(), to.code()));
+        [
+            "encoder_model_quantized.onnx",
+            "decoder_model_quantized.onnx",
+            "config.json",
+            "tokenizer.json",
+        ]
+        .iter()
+        .all(|name| dir.join(name).is_file())
+        .then_some(dir)
+    }
+
+    pub fn opus_pairs(&self) -> Vec<(Language, Language)> {
+        let Ok(entries) = std::fs::read_dir(&self.translation_models_dir) else {
+            return vec![];
+        };
+        entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let (from, to) = name.to_str()?.split_once('-')?;
+                let pair = (Language::from_code(from), Language::from_code(to));
+                if pair.0.code() != from
+                    || pair.1.code() != to
+                    || pair.0 == Language::Auto
+                    || pair.1 == Language::Auto
+                {
+                    return None;
+                }
+                self.opus_pair_path(pair.0, pair.1).map(|_| pair)
+            })
+            .collect()
     }
 
     pub fn find_model_path(&self, filename: &str) -> Option<PathBuf> {
@@ -453,5 +508,25 @@ impl ModelManager {
         } else {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn versioned_argos_model_name_is_recognized() {
+        let manager = ModelManager::new("not-found".into(), "not-found".into());
+        let model = manager
+            .parse_argos_filename("translate-es_en-1_9_6.argosmodel")
+            .unwrap();
+        assert_eq!(
+            (
+                model.from_lang.as_str(),
+                model.to_lang.as_str(),
+                model.version.as_str()
+            ),
+            ("es", "en", "1.9.6")
+        );
     }
 }

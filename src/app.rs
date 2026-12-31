@@ -7,15 +7,14 @@ use egui::Context;
 use parking_lot::{Mutex, RwLock};
 use tracing::info;
 
-use crate::generated::model_paths;
 use crate::lang::{Language, LanguageDetector};
 use crate::ocr::{OcrEngine, OcrFactory};
 use crate::settings::{AppSettings, ModelManager};
 use crate::translation::{TranslationCache, Translator};
 use crate::ui::components::Toasts;
 use crate::ui::{
-    history_panel::HistoryPanel, ocr_panel::OcrPanel, settings_panel::SettingsPanel,
-    translator_panel::TranslatorPanel, UiState,
+    history_panel::HistoryPanel, models_panel::ModelsPanel, ocr_panel::OcrPanel,
+    settings_panel::SettingsPanel, translator_panel::TranslatorPanel, UiState,
 };
 
 /// Estado global compartido entre paneles
@@ -29,6 +28,32 @@ pub struct AppState {
     pub ui_state: Arc<RwLock<UiState>>,
     pub toasts: Arc<Mutex<Toasts>>,
     pub history: Arc<RwLock<Vec<TranslationRecord>>>,
+}
+
+impl AppState {
+    pub fn set_languages(&self, source: Language, target: Language) {
+        if target == Language::Auto {
+            return;
+        }
+        let changed = {
+            let mut settings = self.settings.write();
+            let changed = settings.translation.source_lang != source
+                || settings.translation.target_lang != target;
+            settings.translation.source_lang = source;
+            settings.translation.target_lang = target;
+            changed
+        };
+        if changed {
+            self.ui_state.write().settings_changed = true;
+        }
+    }
+
+    pub fn record_translation(&self, record: TranslationRecord) {
+        let limit = self.settings.read().advanced.max_history_entries;
+        let mut history = self.history.write();
+        history.insert(0, record);
+        history.truncate(limit);
+    }
 }
 
 /// Registro de traducción para historial
@@ -61,18 +86,25 @@ pub struct TraductorApp {
     ocr_panel: OcrPanel,
     settings_panel: SettingsPanel,
     history_panel: HistoryPanel,
+    models_panel: ModelsPanel,
 }
 
 impl TraductorApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
-        let settings = AppSettings::load().unwrap_or_default();
+        Self::from_settings(
+            AppSettings::load().unwrap_or_default(),
+            Self::load_history(),
+        )
+    }
+
+    fn from_settings(settings: AppSettings, records: Vec<TranslationRecord>) -> Self {
         let settings = Arc::new(RwLock::new(settings));
 
         let lang_detector = Arc::new(LanguageDetector::new());
         let translation_cache = TranslationCache::new(1000);
         let model_manager = Arc::new(ModelManager::new(
-            model_paths::TRANSLATION_MODELS_DIR.into(),
-            model_paths::OCR_MODELS_DIR.into(),
+            AppSettings::models_dir().join("translation"),
+            AppSettings::models_dir().join("ocr"),
         ));
 
         let translator = Arc::new(Translator::new(
@@ -83,7 +115,7 @@ impl TraductorApp {
 
         let ocr_engine: Arc<dyn OcrEngine> = OcrFactory::create(settings.read().ocr.clone());
 
-        let history = Arc::new(RwLock::new(Self::load_history()));
+        let history = Arc::new(RwLock::new(records));
 
         let ui_state = Arc::new(RwLock::new(UiState::default()));
         let toasts = Arc::new(Mutex::new(
@@ -118,6 +150,7 @@ impl TraductorApp {
             ocr_panel,
             settings_panel,
             history_panel,
+            models_panel: ModelsPanel::default(),
         }
     }
 
@@ -194,11 +227,17 @@ impl TraductorApp {
     }
 }
 
-impl eframe::App for TraductorApp {
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+impl TraductorApp {
+    fn render(&mut self, ctx: &Context) {
         let _dt = self.last_frame_time.elapsed().as_secs_f32();
         self.last_frame_time = Instant::now();
 
+        let theme = self.state.settings.read().ui.theme;
+        ctx.set_theme(match theme {
+            crate::settings::Theme::Light => egui::ThemePreference::Light,
+            crate::settings::Theme::Dark => egui::ThemePreference::Dark,
+            crate::settings::Theme::System => egui::ThemePreference::System,
+        });
         self.state.toasts.lock().show(ctx);
 
         // Menú superior
@@ -206,7 +245,7 @@ impl eframe::App for TraductorApp {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("📁 Archivo", |ui| {
                     if ui.button("📄 Nuevo").clicked() {
-                        self.state.ui_state.write().clear_current_translation();
+                        self.translator_panel.clear();
                         ui.close_menu();
                     }
                     if ui.button("📂 Abrir imagen...").clicked() {
@@ -227,6 +266,10 @@ impl eframe::App for TraductorApp {
                 });
 
                 ui.menu_button("🔧 Herramientas", |ui| {
+                    if ui.button("📦 Modelos offline...").clicked() {
+                        self.models_panel.open();
+                        ui.close_menu();
+                    }
                     if ui.button("⚙️ Configuración...").clicked() {
                         self.state.ui_state.write().show_settings = true;
                         ui.close_menu();
@@ -241,9 +284,8 @@ impl eframe::App for TraductorApp {
                 });
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let model_manager = self.state.model_manager.clone();
-                    let trans_ready = model_manager.is_translation_ready();
-                    let ocr_ready = model_manager.is_ocr_ready();
+                    let trans_ready = self.state.translator.is_ready();
+                    let ocr_ready = self.state.ocr_engine.is_ready();
                     let (color, text) = if trans_ready && ocr_ready {
                         (egui::Color32::GREEN, "✅ Modelos listos")
                     } else if trans_ready || ocr_ready {
@@ -257,90 +299,90 @@ impl eframe::App for TraductorApp {
         });
 
         // Panel lateral
-        egui::SidePanel::left("side_panel")
-            .min_width(200.0)
-            .max_width(280.0)
-            .show(ctx, |ui| {
-                let mut ui_state = self.state.ui_state.write();
+        if ctx.screen_rect().width() >= 700.0 {
+            egui::SidePanel::left("side_panel")
+                .min_width(200.0)
+                .max_width(280.0)
+                .show(ctx, |ui| {
+                    let mut ui_state = self.state.ui_state.write();
 
-                ui.heading("🌐 RustyTranslate");
-                ui.separator();
+                    ui.heading("🌐 RustyTranslate");
+                    ui.separator();
 
-                // Panel buttons - use indices to avoid borrow checker issues
-                let panels = [
-                    ("📝", "Traductor", 0),
-                    ("📷", "OCR / Imagen", 1),
-                    ("📜", "Historial", 2),
-                ];
+                    // Panel buttons - use indices to avoid borrow checker issues
+                    let panels = [
+                        ("📝", "Traductor", 0),
+                        ("📷", "OCR / Imagen", 1),
+                        ("📜", "Historial", 2),
+                    ];
 
-                let show_vals = [
-                    ui_state.show_translator,
-                    ui_state.show_ocr,
-                    ui_state.show_history,
-                ];
+                    let show_vals = [
+                        ui_state.show_translator,
+                        ui_state.show_ocr,
+                        ui_state.show_history,
+                    ];
 
-                for (icon, label, idx) in panels {
-                    let mut visible = show_vals[idx];
-                    let btn = egui::Button::new(
-                        egui::RichText::new(format!("{}  {}", icon, label)).size(16.0),
-                    )
-                    .fill(if visible {
-                        ui.style().visuals.selection.bg_fill
-                    } else {
-                        egui::Color32::TRANSPARENT
-                    })
-                    .frame(true)
-                    .min_size([180.0, 40.0].into());
-                    if ui.add(btn).clicked() {
-                        visible = !visible;
-                        match idx {
-                            0 => ui_state.show_translator = visible,
-                            1 => ui_state.show_ocr = visible,
-                            2 => ui_state.show_history = visible,
-                            _ => {}
+                    for (icon, label, idx) in panels {
+                        let mut visible = show_vals[idx];
+                        let btn = egui::Button::new(
+                            egui::RichText::new(format!("{}  {}", icon, label)).size(16.0),
+                        )
+                        .fill(if visible {
+                            ui.style().visuals.selection.bg_fill
+                        } else {
+                            egui::Color32::TRANSPARENT
+                        })
+                        .frame(true)
+                        .min_size([180.0, 40.0].into());
+                        if ui.add(btn).clicked() {
+                            visible = !visible;
+                            match idx {
+                                0 => ui_state.show_translator = visible,
+                                1 => ui_state.show_ocr = visible,
+                                2 => ui_state.show_history = visible,
+                                _ => {}
+                            }
                         }
                     }
-                }
 
-                ui.separator();
-
-                let settings = self.state.settings.read();
-                ui.label("Idiomas:");
-                ui.horizontal(|ui| {
-                    self.language_combo(
-                        ui,
-                        "De:",
-                        &mut settings.translation.source_lang.clone(),
-                        true,
-                    );
-                    ui.add(egui::Label::new("→").selectable(false));
-                    self.language_combo(
-                        ui,
-                        "A:",
-                        &mut settings.translation.target_lang.clone(),
-                        false,
-                    );
-                });
-
-                ui.separator();
-
-                ui.label("Acciones rápidas:");
-                if ui.button("🔄 Intercambiar").clicked() {
-                    self.swap_languages();
-                }
-                if ui.button("📋 Traducir portapapeles").clicked() {
-                    self.translate_clipboard();
-                }
-                if ui.button("📷 Capturar pantalla").clicked() {
-                    self.capture_screen();
-                }
-
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                    drop(ui_state); // no panel/action may run with a shared state guard held
                     ui.separator();
-                    ui.small(format!("v{}", env!("CARGO_PKG_VERSION")));
-                    ui.hyperlink_to("GitHub", "https://github.com/Rocan2007yt/RustyTranslate");
+
+                    let (mut source, mut target) = {
+                        let settings = self.state.settings.read();
+                        (
+                            settings.translation.source_lang,
+                            settings.translation.target_lang,
+                        )
+                    };
+                    ui.label("Idiomas:");
+                    ui.horizontal(|ui| {
+                        self.language_combo(ui, "De:", &mut source, true);
+                        ui.add(egui::Label::new("→").selectable(false));
+                        self.language_combo(ui, "A:", &mut target, false);
+                    });
+
+                    self.state.set_languages(source, target);
+                    ui.separator();
+
+                    ui.label("Acciones rápidas:");
+                    if ui.button("🔄 Intercambiar").clicked() {
+                        self.swap_languages();
+                    }
+                    if ui.button("📋 Traducir portapapeles").clicked() {
+                        self.translate_clipboard();
+                    }
+                    if ui.button("📷 Capturar pantalla").clicked() {
+                        self.capture_screen();
+                    }
+
+                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                        ui.separator();
+                        ui.small(format!("v{}", env!("CARGO_PKG_VERSION")));
+                        ui.hyperlink_to("GitHub", "https://github.com/Rocan2007yt/RustyTranslate");
+                    });
                 });
-            });
+        }
 
         // Panel central
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -370,43 +412,75 @@ impl eframe::App for TraductorApp {
                 });
             });
 
-            if ui_state.show_translator {
-                self.translator_panel.show(ui, &self.state);
-            }
+            // Take a small snapshot, then release the guard before rendering
+            // panels or dialogs (they can mutate shared state independently).
+            let (translator, ocr, history, mut settings, mut about, open_image) = (
+                ui_state.show_translator,
+                ui_state.show_ocr,
+                ui_state.show_history,
+                ui_state.show_settings,
+                ui_state.show_about,
+                std::mem::take(&mut ui_state.request_image_open),
+            );
+            drop(ui_state);
 
-            if ui_state.show_ocr {
-                self.ocr_panel.show(ui, &self.state);
+            // Scroll on small displays rather than clipping OCR/history.
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                if translator {
+                    self.translator_panel.show(ui, &self.state);
+                }
+                if ocr {
+                    self.ocr_panel.show(ui, &self.state);
+                }
+                if history {
+                    self.history_panel.show(ui, &self.state);
+                }
+            });
+            self.models_panel.show(ui, &self.state);
+            if settings {
+                self.settings_panel.show(ui, &self.state, &mut settings);
             }
-
-            if ui_state.show_history {
-                self.history_panel.show(ui, &self.state);
+            if about {
+                self.show_about_dialog(ui, &mut about);
             }
-
-            if ui_state.show_settings {
-                self.settings_panel
-                    .show(ui, &self.state, &mut ui_state.show_settings);
+            {
+                let mut state = self.state.ui_state.write();
+                state.show_settings = settings;
+                state.show_about = about;
             }
-
-            if ui_state.show_about {
-                self.show_about_dialog(ui, &mut ui_state.show_about);
-            }
-
-            if ui_state.request_image_open {
-                self.handle_image_open_dialog(ui);
-                ui_state.request_image_open = false;
+            if open_image {
+                self.handle_image_open_dialog();
             }
         });
 
         // Guardar configuración si cambió
-        if self.state.ui_state.read().settings_changed {
-            self.state.settings.write().save().ok();
-            self.state.ui_state.write().settings_changed = false;
-        }
-
-        if self.state.ui_state.read().needs_repaint {
+        let (settings_changed, needs_repaint, engines_changed) = {
+            let mut state = self.state.ui_state.write();
+            (
+                std::mem::take(&mut state.settings_changed),
+                std::mem::take(&mut state.needs_repaint),
+                std::mem::take(&mut state.engines_changed),
+            )
+        };
+        if engines_changed {
+            self.state.ocr_engine = OcrFactory::create(self.state.settings.read().ocr.clone());
+            self.translator_panel.retry();
             ctx.request_repaint();
-            self.state.ui_state.write().needs_repaint = false;
         }
+        if settings_changed {
+            if let Err(e) = self.state.settings.read().save() {
+                self.toast_error(&format!("Error guardando configuración: {e}"));
+            }
+        }
+        if needs_repaint {
+            ctx.request_repaint();
+        }
+    }
+}
+
+impl eframe::App for TraductorApp {
+    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.render(ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -415,6 +489,10 @@ impl eframe::App for TraductorApp {
         self.state.settings.write().save().ok();
         self.state.translator.shutdown();
         info!("Aplicación cerrada correctamente");
+    }
+
+    fn save(&mut self, _storage: &mut dyn eframe::Storage) {
+        self.save_history();
     }
 
     fn auto_save_interval(&self) -> std::time::Duration {
@@ -432,6 +510,9 @@ impl TraductorApp {
         .selected_text(format!("{} {}", lang.flag(), lang.name()))
         .show_ui(ui, |ui| {
             for lang_option in Language::common() {
+                if !is_source && lang_option == Language::Auto {
+                    continue;
+                }
                 ui.selectable_value(
                     lang,
                     lang_option,
@@ -442,71 +523,36 @@ impl TraductorApp {
     }
 
     fn swap_languages(&self) {
-        let mut settings = self.state.settings.write();
-        let source = settings.translation.source_lang;
-        let target = settings.translation.target_lang;
-        settings.translation.source_lang = target;
-        settings.translation.target_lang = source;
-        settings.save().ok();
-        self.state.ui_state.write().needs_repaint = true;
+        let (source, target) = {
+            let settings = self.state.settings.read();
+            (
+                settings.translation.source_lang,
+                settings.translation.target_lang,
+            )
+        };
+        // Auto is valid only on the source side.
+        if source == Language::Auto {
+            self.toast_info("Selecciona primero un idioma de origen para intercambiar.");
+            return;
+        }
+        self.state.set_languages(target, source);
         self.toast_success("Idiomas intercambiados");
     }
 
     #[cfg(target_os = "android")]
-    fn translate_clipboard(&self) {
-        self.toast_info("El portapapeles no está disponible en Android en esta versión");
+    fn translate_clipboard(&mut self) {
+        self.toast_info("Pega el texto usando el menú del teclado de Android.");
     }
 
     #[cfg(not(target_os = "android"))]
-    fn translate_clipboard(&self) {
-        let mut clipboard = match arboard::Clipboard::new() {
-            Ok(c) => c,
-            Err(e) => {
-                self.toast_error(&format!("Error accediendo al portapapeles: {}", e));
-                return;
+    fn translate_clipboard(&mut self) {
+        match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
+            Ok(text) if !text.trim().is_empty() => {
+                self.translator_panel.set_text(text, SourceType::Clipboard);
+                self.state.ui_state.write().show_translator = true;
             }
-        };
-
-        if let Ok(text) = clipboard.get_text() {
-            if !text.trim().is_empty() {
-                let settings = self.state.settings.read();
-                let source_lang = settings.translation.source_lang;
-                let target_lang = settings.translation.target_lang;
-                drop(settings);
-
-                let source_lang = if source_lang == Language::Auto {
-                    self.state
-                        .lang_detector
-                        .detect(&text)
-                        .unwrap_or(Language::English)
-                } else {
-                    source_lang
-                };
-
-                let translator = self.state.translator.clone();
-                let history = self.state.history.clone();
-                let ui_state = self.state.ui_state.clone();
-
-                std::thread::spawn(move || {
-                    let start = Instant::now();
-                    if let Ok(translated) = translator.translate(&text, source_lang, target_lang) {
-                        let duration = start.elapsed().as_millis() as u64;
-                        let record = TranslationRecord {
-                            id: uuid::Uuid::new_v4(),
-                            timestamp: chrono::Local::now(),
-                            source_lang,
-                            target_lang,
-                            source_text: text.clone(),
-                            translated_text: translated.clone(),
-                            source_type: SourceType::Clipboard,
-                            duration_ms: duration,
-                        };
-                        history.write().insert(0, record);
-                        ui_state.write().last_translation = Some((text, translated));
-                        ui_state.write().needs_repaint = true;
-                    }
-                });
-            }
+            Ok(_) => self.toast_info("El portapapeles no contiene texto."),
+            Err(e) => self.toast_error(&format!("Error accediendo al portapapeles: {e}")),
         }
     }
 
@@ -515,12 +561,12 @@ impl TraductorApp {
     }
 
     #[cfg(target_os = "android")]
-    fn handle_image_open_dialog(&self, _ui: &mut egui::Ui) {
+    fn handle_image_open_dialog(&mut self) {
         self.toast_info("Abrir imágenes no está disponible en Android en esta versión");
     }
 
     #[cfg(not(target_os = "android"))]
-    fn handle_image_open_dialog(&self, _ui: &mut egui::Ui) {
+    fn handle_image_open_dialog(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
             .add_filter(
                 "Imágenes",
@@ -528,57 +574,14 @@ impl TraductorApp {
             )
             .pick_file()
         {
-            if let Ok(img) = image::open(&path) {
-                let rgba = img.to_rgba8();
-                self.process_ocr_image(rgba);
+            match image::open(&path) {
+                Ok(img) => {
+                    self.ocr_panel.load_image(img.to_rgba8());
+                    self.state.ui_state.write().show_ocr = true;
+                }
+                Err(e) => self.toast_error(&format!("No se pudo abrir la imagen: {e}")),
             }
         }
-    }
-
-    fn process_ocr_image(&self, img: image::RgbaImage) {
-        let ocr_engine = self.state.ocr_engine.clone();
-        let translator = self.state.translator.clone();
-        let lang_detector = self.state.lang_detector.clone();
-        let history = self.state.history.clone();
-        let ui_state = self.state.ui_state.clone();
-        let settings = self.state.settings.read().clone();
-
-        std::thread::spawn(move || {
-            let start = Instant::now();
-            if let Ok(result) = ocr_engine.recognize(&img) {
-                if !result.text.trim().is_empty() {
-                    ui_state.write().ocr_result = Some(result.text.clone());
-
-                    let source_lang = if settings.translation.source_lang == Language::Auto {
-                        lang_detector
-                            .detect(&result.text)
-                            .unwrap_or(Language::English)
-                    } else {
-                        settings.translation.source_lang
-                    };
-                    let target_lang = settings.translation.target_lang;
-
-                    if let Ok(translated) =
-                        translator.translate(&result.text, source_lang, target_lang)
-                    {
-                        let record = TranslationRecord {
-                            id: uuid::Uuid::new_v4(),
-                            timestamp: chrono::Local::now(),
-                            source_lang,
-                            target_lang,
-                            source_text: result.text.clone(),
-                            translated_text: translated.clone(),
-                            source_type: SourceType::Image,
-                            duration_ms: start.elapsed().as_millis() as u64,
-                        };
-                        history.write().insert(0, record);
-                        ui_state.write().last_ocr_result =
-                            Some((result.text, translated, source_lang, target_lang));
-                        ui_state.write().needs_repaint = true;
-                    }
-                }
-            }
-        });
     }
 
     fn show_about_dialog(&self, ui: &mut egui::Ui, open: &mut bool) {
@@ -599,8 +602,8 @@ impl TraductorApp {
                     ui.add_space(8.0);
                     ui.label("Tecnologías:");
                     ui.label("• egui - GUI inmediata nativa");
-                    ui.label("• sherpa-onnx - OCR PP-OCRv4");
-                    ui.label("• argos-translate - Traducción offline");
+                    ui.label("• ONNX Runtime - OCR PP-OCRv4");
+                    ui.label("• Marian OPUS-MT - Traducción offline");
                     ui.label("• lingua-rs - Detección de idioma");
                     ui.add_space(16.0);
                     if ui.button("Cerrar").clicked() {
@@ -608,5 +611,24 @@ impl TraductorApp {
                     }
                 });
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn initial_frame_does_not_deadlock() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut app = TraductorApp::from_settings(AppSettings::default(), vec![]);
+            let ctx = egui::Context::default();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.render(ctx));
+            tx.send(()).unwrap();
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_secs(30)).is_ok(),
+            "initial GUI frame blocked"
+        );
     }
 }

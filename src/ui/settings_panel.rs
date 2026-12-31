@@ -8,12 +8,14 @@ use egui::Ui;
 
 pub struct SettingsPanel {
     temp_settings: AppSettings,
+    was_open: bool,
 }
 
 impl SettingsPanel {
     pub fn new() -> Self {
         Self {
             temp_settings: AppSettings::default(),
+            was_open: false,
         }
     }
 
@@ -22,7 +24,11 @@ impl SettingsPanel {
             return;
         }
 
+        if !self.was_open {
+            self.temp_settings = state.settings.read().clone();
+        }
         let mut is_open = *open;
+        let mut close_requested = false;
         egui::Window::new("⚙️ Configuración")
             .open(&mut is_open)
             .resizable(true)
@@ -34,7 +40,7 @@ impl SettingsPanel {
                     ui.separator();
 
                     ui.label("Motor:");
-                    egui::ComboBox::from_label("")
+                    egui::ComboBox::from_id_salt("translation_engine")
                         .selected_text(self.temp_settings.translation.engine.name())
                         .show_ui(ui, |ui| {
                             ui.selectable_value(
@@ -83,6 +89,9 @@ impl SettingsPanel {
                         ))
                         .show_ui(ui, |ui| {
                             for lang in Language::common() {
+                                if lang == Language::Auto {
+                                    continue;
+                                }
                                 ui.selectable_value(
                                     &mut self.temp_settings.translation.target_lang,
                                     lang,
@@ -107,16 +116,16 @@ impl SettingsPanel {
                     ui.separator();
 
                     ui.label("Motor:");
-                    egui::ComboBox::from_label("")
+                    egui::ComboBox::from_id_salt("ocr_engine")
                         .selected_text(match self.temp_settings.ocr.engine {
-                            OcrEngineType::SherpaOnnx => "sherpa-onnx PP-OCRv4",
+                            OcrEngineType::SherpaOnnx => "PP-OCRv4 (ONNX Runtime)",
                             OcrEngineType::Tesseract => "Tesseract",
                         })
                         .show_ui(ui, |ui| {
                             ui.selectable_value(
                                 &mut self.temp_settings.ocr.engine,
                                 OcrEngineType::SherpaOnnx,
-                                "sherpa-onnx",
+                                "PP-OCRv4 (ONNX Runtime)",
                             );
                             ui.selectable_value(
                                 &mut self.temp_settings.ocr.engine,
@@ -139,7 +148,8 @@ impl SettingsPanel {
                         )
                         .text("Umbral reconocimiento"),
                     );
-                    ui.checkbox(&mut self.temp_settings.ocr.use_gpu, "Usar GPU");
+                    ui.label("Motor CPU local (compatible con todos los instaladores)");
+                    self.temp_settings.ocr.use_gpu = false;
 
                     ui.separator();
 
@@ -148,7 +158,7 @@ impl SettingsPanel {
                     ui.separator();
 
                     ui.label("Tema:");
-                    egui::ComboBox::from_label("")
+                    egui::ComboBox::from_id_salt("appearance_theme")
                         .selected_text(match self.temp_settings.ui.theme {
                             Theme::Light => "☀️ Claro",
                             Theme::Dark => "🌙 Oscuro",
@@ -189,11 +199,18 @@ impl SettingsPanel {
                     ui.horizontal(|ui| {
                         if ui.button("💾 Guardar").clicked() {
                             *state.settings.write() = self.temp_settings.clone();
-                            state.settings.write().save().ok();
-                            *open = false;
+                            state
+                                .translator
+                                .update_settings(self.temp_settings.translation.clone());
+                            {
+                                let mut ui = state.ui_state.write();
+                                ui.settings_changed = true;
+                                ui.engines_changed = true;
+                            }
+                            close_requested = true;
                         }
                         if ui.button("❌ Cancelar").clicked() {
-                            *open = false;
+                            close_requested = true;
                         }
                         if ui.button("🔄 Restablecer").clicked() {
                             self.temp_settings = AppSettings::default();
@@ -201,7 +218,8 @@ impl SettingsPanel {
                     });
                 });
             });
-        *open = is_open;
+        *open = is_open && !close_requested;
+        self.was_open = *open;
     }
 }
 

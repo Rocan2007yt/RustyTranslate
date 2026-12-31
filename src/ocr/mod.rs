@@ -122,7 +122,7 @@ impl OcrFactory {
         match settings.engine {
             #[cfg(feature = "sherpa-ocr")]
             crate::settings::OcrEngineType::SherpaOnnx => Arc::new(sherpa::SherpaOcr::new(
-                "assets/models/ocr".into(),
+                crate::settings::AppSettings::models_dir().join("ocr"),
                 settings.into(),
             )),
             #[cfg(not(feature = "sherpa-ocr"))]
@@ -131,7 +131,7 @@ impl OcrFactory {
                 #[cfg(feature = "sherpa-ocr")]
                 {
                     Arc::new(sherpa::SherpaOcr::new(
-                        "assets/models/ocr".into(),
+                        crate::settings::AppSettings::models_dir().join("ocr"),
                         settings.into(),
                     ))
                 }

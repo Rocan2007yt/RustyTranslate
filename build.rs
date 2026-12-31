@@ -89,37 +89,13 @@ fn main() {
         }
     }
 
-    let out_dir = env::var("OUT_DIR").unwrap();
-    let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
-
-    // Permitir directorio de modelos configurable via env var (útil para CI caching)
-    let models_base = env::var("MODELS_DIR").unwrap_or_else(|_| MODELS_DIR.to_string());
-    let models_dir = Path::new(&manifest_dir).join(&models_base);
-    let translation_dir = models_dir.join("translation");
-    let ocr_dir = models_dir.join("ocr");
-
-    fs::create_dir_all(&translation_dir).expect("Failed to create translation models dir");
-    fs::create_dir_all(&ocr_dir).expect("Failed to create OCR models dir");
-
-    let skip_download = should_download_models();
-
-    if skip_download {
-        println!(
-            "cargo:warning=Descarga de modelos habilitada - verificando modelos existentes..."
-        );
-        download_translation_models(&translation_dir);
-        download_ocr_models(&ocr_dir);
-    } else {
-        println!(
-            "cargo:warning=Saltando descarga de modelos (SKIP_MODEL_DOWNLOAD=1 o CI detectado)"
-        );
-        println!("cargo:warning=Los modelos se descargarán en runtime si faltan, o inclúyelos en releases");
-    }
-
-    // Siempre copiar al OUT_DIR y generar model_paths.rs, aunque no existan modelos
-    // Esto permite que el build pase en CI sin modelos locales
-    copy_models_to_out_dir(&translation_dir, &ocr_dir, &PathBuf::from(&out_dir));
-    generate_model_paths(&translation_dir, &ocr_dir);
+    // Inference models are either shipped (OCR) or explicitly downloaded
+    // into the user's data directory at runtime (OPUS-MT). Never fetch model
+    // files while compiling, nor embed a developer/CI absolute path.
+    generate_model_paths(
+        std::path::Path::new("models/translation"),
+        std::path::Path::new("models/ocr"),
+    );
 }
 
 fn should_download_models() -> bool {

@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Used only when the user explicitly downloads offline translation models. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="RustyTranslate"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/Theme.AppCompat.NoActionBar"
-        android:allowBackup="true">
+        android:allowBackup="false">
 
         <activity
             android:name="com.google.androidgamesdk.GameActivity"

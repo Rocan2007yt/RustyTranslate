@@ -28,8 +28,8 @@ impl HistoryPanel {
 
         // Toolbar
         ui.horizontal(|ui| {
-            let history = state.history.read();
-            ui.label(format!("📊 {} traducciones", history.len()));
+            let count = state.history.read().len();
+            ui.label(format!("📊 {} traducciones", count));
             if ui.button("🗑️ Limpiar").clicked() {
                 state.history.write().clear();
             }
@@ -50,6 +50,7 @@ impl HistoryPanel {
             })
             .cloned()
             .collect();
+        drop(history);
 
         if records.is_empty() {
             ui.centered_and_justified(|ui| {
@@ -100,11 +101,7 @@ impl HistoryPanel {
                                 });
                             });
                             row.col(|ui| {
-                                let display = if record.source_text.len() > 80 {
-                                    format!("{}...", &record.source_text[..80])
-                                } else {
-                                    record.source_text.clone()
-                                };
+                                let display = preview(&record.source_text);
                                 ui.small(display);
                             });
                         });
@@ -117,5 +114,24 @@ impl HistoryPanel {
 impl Default for HistoryPanel {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+fn preview(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut preview: String = chars.by_ref().take(80).collect();
+    if chars.next().is_some() {
+        preview.push_str("...");
+    }
+    preview
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preview_preserves_utf8_boundaries() {
+        let text = format!("{}é🌍", "a".repeat(79));
+        assert_eq!(preview(&text), format!("{}é...", "a".repeat(79)));
     }
 }

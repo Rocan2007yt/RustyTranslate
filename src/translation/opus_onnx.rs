@@ -1,38 +1,38 @@
-//! Backend de traducción usando OPUS-MT + ONNX Runtime
-
-use std::sync::Arc;
-
-use anyhow::{anyhow, Result};
-use ort::session::{builder::GraphOptimizationLevel, Session};
+//! OPUS-MT Marian encoder/decoder inference. All text stays on-device.
+use crate::{
+    lang::Language,
+    settings::{ModelManager, TranslationSettings},
+    translation::TranslationBackend,
+};
+use anyhow::{anyhow, bail, Result};
+use ort::{session::Session, value::Tensor};
+use parking_lot::Mutex;
+use serde::Deserialize;
+use std::{path::PathBuf, sync::Arc, time::Instant};
 use tokenizers::Tokenizer;
-use tracing::{debug, info};
 
-use crate::lang::Language;
-use crate::settings::ModelManager;
-use crate::translation::TranslationSettings;
+#[derive(Deserialize)]
+struct MarianConfig {
+    decoder_start_token_id: i64,
+    eos_token_id: i64,
+    pad_token_id: i64,
+    max_position_embeddings: usize,
+    model_type: String,
+}
 
-/// Backend OPUS-MT ONNX
+struct Model {
+    languages: (Language, Language),
+    encoder: Session,
+    decoder: Session,
+    tokenizer: Tokenizer,
+    config: MarianConfig,
+}
+
 pub struct OpusOnnxBackend {
     model_manager: Arc<ModelManager>,
     settings: TranslationSettings,
-    sessions: parking_lot::RwLock<std::collections::HashMap<String, OpusSession>>,
-    tokenizers: parking_lot::RwLock<std::collections::HashMap<String, Arc<Tokenizer>>>,
-}
-
-struct OpusSession {
-    // ort 2.x: Session no es Clone y run() exige &mut -> Arc<Mutex<...>>
-    session: Arc<parking_lot::Mutex<Session>>,
-    input_names: Vec<String>,
-    output_names: Vec<String>,
-}
-
-/// Entorno global de ONNX Runtime (ort 2.x lo exige para crear sesiones).
-fn ort_environment() -> Result<&'static ort::environment::Environment> {
-    static ENV: std::sync::OnceLock<Option<ort::environment::Environment>> =
-        std::sync::OnceLock::new();
-    ENV.get_or_init(|| ort::init().build().ok())
-        .as_ref()
-        .ok_or_else(|| anyhow!("No se pudo inicializar ONNX Runtime"))
+    // At most one pair loaded: switching languages does not accumulate GB of session state.
+    model: Mutex<Option<Model>>,
 }
 
 impl OpusOnnxBackend {
@@ -40,198 +40,294 @@ impl OpusOnnxBackend {
         Self {
             model_manager,
             settings,
-            sessions: parking_lot::RwLock::new(std::collections::HashMap::new()),
-            tokenizers: parking_lot::RwLock::new(std::collections::HashMap::new()),
+            model: Mutex::new(None),
         }
     }
 
-    fn get_session(&self, from: Language, to: Language) -> Result<OpusSession> {
-        let key = format!("{}-{}", from.code(), to.code());
+    fn load(&self, pair: (Language, Language), path: PathBuf) -> Result<Model> {
+        let config: MarianConfig =
+            serde_json::from_slice(&std::fs::read(path.join("config.json"))?)?;
+        if config.model_type != "marian" {
+            bail!("Modelo no compatible: se requiere MarianMT");
+        }
+        let tokenizer = load_tokenizer(&path.join("tokenizer.json"))?;
+        let encoder = crate::onnx_runtime::builder(self.settings.num_threads)?
+            .commit_from_file(path.join("encoder_model_quantized.onnx"))
+            .map_err(|e| anyhow!("Encoder OPUS-MT: {e}"))?;
+        let decoder = crate::onnx_runtime::builder(self.settings.num_threads)?
+            .commit_from_file(path.join("decoder_model_quantized.onnx"))
+            .map_err(|e| anyhow!("Decoder OPUS-MT: {e}"))?;
+        Ok(Model {
+            languages: pair,
+            encoder,
+            decoder,
+            tokenizer,
+            config,
+        })
+    }
 
-        {
-            let sessions = self.sessions.read();
-            if let Some(session) = sessions.get(&key) {
-                return Ok(OpusSession {
-                    session: Arc::clone(&session.session),
-                    input_names: session.input_names.clone(),
-                    output_names: session.output_names.clone(),
-                });
+    fn direct(&self, text: &str, from: Language, to: Language) -> Result<String> {
+        let path = self.model_manager.opus_pair_path(from, to).ok_or_else(|| {
+            anyhow!("Modelo local {} → {} no instalado. Instálalo desde Herramientas → Modelos offline.", from.name(), to.name())
+        })?;
+        let mut active = self.model.lock();
+        if active.as_ref().map(|m| m.languages) != Some((from, to)) {
+            // Free the old pair before creating sessions for the next pair.
+            active.take();
+            *active = Some(self.load((from, to), path)?);
+        }
+        let model = active.as_mut().unwrap();
+        let config = &model.config;
+        let prefixed;
+        let input = match crate::translation::model_catalog::target_prefix(from, to) {
+            Some(prefix) => {
+                prefixed = format!("{prefix} {text}");
+                prefixed.as_str()
             }
-        }
-
-        let model_filename = format!("opus-mt-{}-{}.onnx", from.code(), to.code());
-        let model_path = self
-            .model_manager
-            .find_model_path(&model_filename)
-            .ok_or_else(|| anyhow!("Modelo OPUS-MT no encontrado: {}", model_filename))?;
-
-        let tokenizer_filename = format!("opus-mt-{}-{}-tokenizer.json", from.code(), to.code());
-        let tokenizer_path = self
-            .model_manager
-            .find_model_path(&tokenizer_filename)
-            .ok_or_else(|| anyhow!("Tokenizer OPUS-MT no encontrado: {}", tokenizer_filename))?;
-
-        let env = ort_environment()?;
-        // ort::Error no es Send+Sync en rc.15: convertir a String vía anyhow
-        let mut builder =
-            Session::builder(env).map_err(|e| anyhow!("Error creando sesión ONNX: {e}"))?;
-        builder = builder
-            .with_optimization_level(GraphOptimizationLevel::Level3)
-            .map_err(|e| anyhow!("Error creando sesión ONNX: {e}"))?;
-        builder = builder
-            .with_intra_threads(self.settings.num_threads)
-            .map_err(|e| anyhow!("Error creando sesión ONNX: {e}"))?;
-        let session = builder
-            .commit_from_file(&model_path)
-            .map_err(|e| anyhow!("Error cargando modelo ONNX: {e}"))?;
-
-        let input_names: Vec<String> = session
-            .inputs()
-            .iter()
-            .map(|i| i.name().to_string())
-            .collect();
-        let output_names: Vec<String> = session
-            .outputs()
-            .iter()
-            .map(|o| o.name().to_string())
-            .collect();
-
-        let opus_session = OpusSession {
-            session: Arc::new(parking_lot::Mutex::new(session)),
-            input_names,
-            output_names,
+            None => text,
         };
+        let encoding = model
+            .tokenizer
+            .encode(input, true)
+            .map_err(|e| anyhow!("Error tokenizando: {e}"))?;
+        let ids = encoding
+            .get_ids()
+            .iter()
+            .map(|&id| id as i64)
+            .collect::<Vec<_>>();
+        let limit = self
+            .settings
+            .max_length
+            .min(config.max_position_embeddings)
+            .clamp(2, 512);
+        if ids.is_empty() || ids.len() > limit {
+            bail!("Texto demasiado largo para este modelo (máximo {limit} tokens). Divide el texto e inténtalo de nuevo.");
+        }
+        let n = ids.len();
+        let mask: Vec<i64> = encoding
+            .get_attention_mask()
+            .iter()
+            .map(|&x| x as i64)
+            .collect();
+        let ids_tensor = Tensor::from_array(([1usize, n], ids)).map_err(|e| anyhow!("{e}"))?;
+        let mask_tensor =
+            Tensor::from_array(([1usize, n], mask.clone())).map_err(|e| anyhow!("{e}"))?;
+        let output = model
+            .encoder
+            .run(ort::inputs![
+                "input_ids" => ids_tensor, "attention_mask" => mask_tensor
+            ])
+            .map_err(|e| anyhow!("Encoder: {e}"))?;
+        let hidden = output
+            .get("last_hidden_state")
+            .ok_or_else(|| anyhow!("Modelo encoder incompatible: falta last_hidden_state"))?;
+        let (shape, hidden_values) = hidden
+            .try_extract_tensor::<f32>()
+            .map_err(|e| anyhow!("{e}"))?;
+        if shape.len() != 3 || shape[0] != 1 || shape[1] != n as i64 || shape[2] <= 0 {
+            bail!("Salida inesperada del encoder: {shape:?}");
+        }
+        let hidden_shape = [1usize, n, shape[2] as usize];
+        let hidden_values = hidden_values.to_vec();
+        drop(output);
 
-        let tokenizer = Tokenizer::from_file(tokenizer_path)
-            .map_err(|e| anyhow!("Error cargando tokenizer: {}", e))?;
-        let tokenizer = Arc::new(tokenizer);
-
-        self.sessions.write().insert(
-            key.clone(),
-            OpusSession {
-                session: Arc::clone(&opus_session.session),
-                input_names: opus_session.input_names.clone(),
-                output_names: opus_session.output_names.clone(),
-            },
-        );
-        self.tokenizers.write().insert(key, tokenizer);
-
-        info!(
-            "Sesión OPUS-MT cargada para {} -> {}",
-            from.code(),
-            to.code()
-        );
-        Ok(opus_session)
-    }
-
-    fn tokenize(&self, tokenizer: &Tokenizer, text: &str) -> Result<Vec<i64>> {
-        let encoding = tokenizer
-            .encode(text, true)
-            .map_err(|e| anyhow!("Error tokenizando: {}", e))?;
-        Ok(encoding.get_ids().iter().map(|&id| id as i64).collect())
-    }
-
-    fn detokenize(&self, tokenizer: &Tokenizer, tokens: &[i64]) -> Result<String> {
-        let ids: Vec<u32> = tokens.iter().map(|&t| t as u32).collect();
-        let decoded = tokenizer
-            .decode(&ids, false)
-            .map_err(|e| anyhow!("Error decodificando: {}", e))?;
-        Ok(decoded)
+        // A Marian model requires autoregressive decoding with the initial pad token.
+        // Greedy generation is deterministic and bounded; no input/output is uploaded.
+        let mut generated = vec![config.decoder_start_token_id];
+        let started = Instant::now();
+        for _ in 0..limit - 1 {
+            if started.elapsed() > self.settings.timeout {
+                bail!("Tiempo de traducción agotado");
+            }
+            let decoder_input = Tensor::from_array(([1usize, generated.len()], generated.clone()))
+                .map_err(|e| anyhow!("{e}"))?;
+            let encoder_hidden = Tensor::from_array((hidden_shape, hidden_values.clone()))
+                .map_err(|e| anyhow!("{e}"))?;
+            let encoder_mask =
+                Tensor::from_array(([1usize, n], mask.clone())).map_err(|e| anyhow!("{e}"))?;
+            let outputs = model
+                .decoder
+                .run(ort::inputs![
+                    "input_ids" => decoder_input,
+                    "encoder_hidden_states" => encoder_hidden,
+                    "encoder_attention_mask" => encoder_mask,
+                ])
+                .map_err(|e| anyhow!("Decoder: {e}"))?;
+            let logits = outputs
+                .get("logits")
+                .ok_or_else(|| anyhow!("Modelo decoder incompatible: falta logits"))?;
+            let (shape, values) = logits
+                .try_extract_tensor::<f32>()
+                .map_err(|e| anyhow!("{e}"))?;
+            if shape.len() != 3
+                || shape[0] != 1
+                || shape[1] != generated.len() as i64
+                || shape[2] <= 0
+            {
+                bail!("Salida inesperada del decoder: {shape:?}");
+            }
+            let vocab = shape[2] as usize;
+            if values.len() < vocab {
+                bail!("Logits incompletos");
+            }
+            let row = &values[values.len() - vocab..];
+            let next = row
+                .iter()
+                .enumerate()
+                .filter(|(i, x)| (*i as i64) != config.pad_token_id && x.is_finite())
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .map(|(i, _)| i as i64)
+                .ok_or_else(|| anyhow!("El decoder devolvió puntuaciones inválidas"))?;
+            if next == config.eos_token_id {
+                let output_ids = generated[1..].iter().map(|&x| x as u32).collect::<Vec<_>>();
+                let translated = model
+                    .tokenizer
+                    .decode(&output_ids, true)
+                    .map_err(|e| anyhow!("Error decodificando: {e}"))?;
+                if translated.trim().is_empty() {
+                    bail!("El modelo no devolvió una traducción válida");
+                }
+                return Ok(translated);
+            }
+            generated.push(next);
+        }
+        bail!("El modelo alcanzó el límite de generación sin finalizar; divide el texto.");
     }
 }
 
-impl crate::translation::TranslationBackend for OpusOnnxBackend {
+/// Convert the pinned Xenova tokenizer's legacy Transformers.js schema to
+/// tokenizers-rs 0.20. The legacy null Precompiled map is not valid Rust JSON;
+/// use Unicode NFKC normalization and preserve the original vocabulary IDs.
+fn load_tokenizer(path: &std::path::Path) -> Result<Tokenizer> {
+    let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+    if json["normalizer"]["type"] == "Precompiled"
+        && json["normalizer"]["precompiled_charsmap"].is_null()
+    {
+        json["normalizer"] = serde_json::json!({"type":"NFKC"});
+    }
+    fn metaspace(value: &mut serde_json::Value) {
+        if let Some(obj) = value.as_object_mut() {
+            if obj.get("type").and_then(|v| v.as_str()) == Some("Metaspace") {
+                if let Some(old) = obj.remove("add_prefix_space") {
+                    obj.insert(
+                        "prepend_scheme".into(),
+                        serde_json::json!(if old.as_bool().unwrap_or(true) {
+                            "always"
+                        } else {
+                            "never"
+                        }),
+                    );
+                    obj.insert("split".into(), serde_json::json!(true));
+                }
+            }
+            for item in obj.values_mut() {
+                metaspace(item);
+            }
+        } else if let Some(array) = value.as_array_mut() {
+            for item in array {
+                metaspace(item);
+            }
+        }
+    }
+    metaspace(&mut json);
+    // Find the actual <unk> token ID (not the incorrect legacy hardcoded 2).
+    if let Some(vocab) = json["model"]["vocab"].as_array() {
+        if let Some(id) = vocab.iter().position(|v| v[0] == "<unk>") {
+            json["model"]["unk_id"] = serde_json::json!(id);
+        }
+    }
+    Tokenizer::from_bytes(serde_json::to_vec(&json)?)
+        .map_err(|e| anyhow!("Tokenizer OPUS-MT inválido: {e}"))
+}
+
+impl TranslationBackend for OpusOnnxBackend {
     fn name(&self) -> &'static str {
         "OPUS-MT (ONNX)"
     }
-
     fn is_ready(&self) -> bool {
-        self.model_manager
-            .translation_models()
-            .iter()
-            .any(|m| m.filename.starts_with("opus-mt-"))
+        !self.supported_pairs().is_empty() && crate::onnx_runtime::environment().is_ok()
     }
-
     fn supported_pairs(&self) -> Vec<(Language, Language)> {
-        self.model_manager
-            .translation_models()
-            .iter()
-            .filter_map(|m| {
-                if m.filename.starts_with("opus-mt-") {
-                    let name = m.filename.strip_suffix(".onnx")?;
-                    let parts: Vec<&str> = name.split('-').collect();
-                    if parts.len() == 4 {
-                        Some((Language::from_code(parts[2]), Language::from_code(parts[3])))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
+        let direct = self.model_manager.opus_pairs();
+        let mut supported = direct.clone();
+        for &(from, mid) in &direct {
+            if mid != Language::English {
+                continue;
+            }
+            for &(middle, to) in &direct {
+                if middle == mid && from != to && !supported.contains(&(from, to)) {
+                    supported.push((from, to));
                 }
-            })
-            .collect()
-    }
-
-    fn translate(&self, text: &str, from: Language, to: Language) -> Result<String> {
-        if text.trim().is_empty() {
-            return Ok(String::new());
+            }
         }
-
-        let session = self.get_session(from, to)?;
-        let tokenizers = self.tokenizers.read();
-        let tokenizer = tokenizers
-            .get(&format!("{}-{}", from.code(), to.code()))
-            .ok_or_else(|| anyhow!("Tokenizer no encontrado"))?;
-
-        let input_ids = self.tokenize(tokenizer, text)?;
-        let input_len = input_ids.len();
-
-        let input_tensor = ort::value::Tensor::from_array((vec![1, input_len], input_ids))?;
-
-        let mut session_guard = session.session.lock();
-        let outputs = session_guard.run(ort::inputs![
-            &session.input_names[0] => input_tensor
-        ])?;
-
-        let (shape, output_data) = outputs[0].try_extract_tensor::<i64>()?;
-        let batch: usize = shape.first().copied().unwrap_or(1).max(1) as usize;
-        let seq_len = output_data.len() / batch;
-        let output_ids: Vec<i64> = output_data[..seq_len].to_vec();
-        drop(outputs);
-        drop(session_guard);
-        let translated = self.detokenize(tokenizer, &output_ids)?;
-
-        debug!(
-            "OPUS-MT: {} -> {}: {} chars -> {} chars",
-            from.code(),
-            to.code(),
-            text.len(),
-            translated.len()
-        );
-
-        Ok(translated)
+        supported
     }
-
+    fn translate(&self, text: &str, from: Language, to: Language) -> Result<String> {
+        if from == to {
+            return Ok(text.to_owned());
+        }
+        if self.model_manager.opus_pair_path(from, to).is_some() {
+            return self.direct(text, from, to);
+        }
+        if from != Language::English
+            && to != Language::English
+            && self
+                .model_manager
+                .opus_pair_path(from, Language::English)
+                .is_some()
+            && self
+                .model_manager
+                .opus_pair_path(Language::English, to)
+                .is_some()
+        {
+            let pivot = self.direct(text, from, Language::English)?;
+            return self.direct(&pivot, Language::English, to);
+        }
+        bail!("No hay modelo local de {} → {}. Instala el par directo (si existe) o ambos modelos vía inglés desde Herramientas → Modelos offline.",from.name(),to.name())
+    }
     fn shutdown(&self) {
-        self.sessions.write().clear();
-        self.tokenizers.write().clear();
-        info!("OPUS-MT backend apagado");
+        self.model.lock().take();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::translation::TranslationBackend;
+    #[test]
+    fn missing_model_reports_error() {
+        let manager = Arc::new(ModelManager::new(
+            "nonexistent-translation-models".into(),
+            "nonexistent-ocr-models".into(),
+        ));
+        let backend = OpusOnnxBackend::new(manager, TranslationSettings::default());
+        let err = backend
+            .translate("Hola mundo", Language::Spanish, Language::English)
+            .unwrap_err();
+        assert!(err.to_string().contains("No hay modelo local"));
+    }
 
     #[test]
-    fn test_opus_backend_creation() {
-        let model_manager = Arc::new(crate::settings::ModelManager::new(
-            "assets/models/translation".into(),
-            "assets/models/ocr".into(),
+    fn real_translation_two_distinct_inputs() {
+        let root = std::env::var_os("RUSTYTRANSLATE_TEST_TRANSLATION_MODELS")
+            .expect("Set RUSTYTRANSLATE_TEST_TRANSLATION_MODELS to pinned model fixtures");
+        let manager = Arc::new(ModelManager::new(
+            root.into(),
+            "nonexistent-ocr-models".into(),
         ));
-        let settings = TranslationSettings::default();
-        let backend = OpusOnnxBackend::new(model_manager, settings);
-        assert_eq!(backend.name(), "OPUS-MT (ONNX)");
+        let mut settings = TranslationSettings::default();
+        settings.timeout = std::time::Duration::from_secs(90);
+        let backend = OpusOnnxBackend::new(manager, settings);
+        let hello = backend
+            .translate("Hola mundo.", Language::Spanish, Language::English)
+            .unwrap();
+        let thanks = backend
+            .translate("Muchas gracias.", Language::Spanish, Language::English)
+            .unwrap();
+        assert!(
+            hello.to_lowercase().contains("hello") && hello.to_lowercase().contains("world"),
+            "{hello}"
+        );
+        assert!(thanks.to_lowercase().contains("thank"), "{thanks}");
+        assert_ne!(hello, thanks);
     }
 }

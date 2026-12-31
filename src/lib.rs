@@ -7,6 +7,8 @@ pub mod app;
 pub mod generated;
 pub mod lang;
 pub mod ocr;
+#[cfg(any(feature = "sherpa-ocr", feature = "opus-onnx"))]
+mod onnx_runtime;
 pub mod settings;
 pub mod translation;
 pub mod ui;
@@ -64,6 +66,9 @@ pub fn run_desktop() {
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub fn android_main(app: android_activity::AndroidApp) {
+    if let Some(path) = app.internal_data_path() {
+        std::env::set_var("RUSTYTRANSLATE_DATA_DIR", path);
+    }
     init_logging();
 
     use winit::platform::android::EventLoopBuilderExtAndroid;

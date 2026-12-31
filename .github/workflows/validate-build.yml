@@ -1,8 +1,8 @@
 # Artifact-only validation: never publishes or creates tags.
-name: Validate Build
+name: Validate real functionality and installers
 on:
   push:
-    branches: [fix/rustytranslate-build]
+    branches: [fix/release-readiness]
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,8 +33,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: windows-x64-validation
-      - name: Check Sherpa pin
-        run: cargo tree --locked -i sherpa-onnx-sys --no-default-features --features ci
+      - name: Verify native inference runtime and model
+        shell: pwsh
+        run: |
+          python scripts/fetch_ort_runtime.py windows-x64 ort-runtime
+          python scripts/fetch_test_model.py "$env:RUNNER_TEMP/model-fixtures"
+          "ORT_DYLIB_PATH=$(Resolve-Path ort-runtime/onnxruntime.dll)" >> $env:GITHUB_ENV
+          "RUSTYTRANSLATE_TEST_TRANSLATION_MODELS=$env:RUNNER_TEMP/model-fixtures" >> $env:GITHUB_ENV
+          cargo tree --locked -i ort-sys --no-default-features --features ci
       - name: Clippy and tests
         run: |
           cargo clippy --locked --release --no-default-features --features ci --all-targets
@@ -53,8 +59,9 @@ jobs:
           New-Item -ItemType Directory -Force dist, windows-payload | Out-Null
           Copy-Item target/release/rustytranslate.exe windows-payload/
           Copy-Item README.md windows-payload/
+          Copy-Item ort-runtime/* windows-payload/
           Get-ChildItem target/release -Filter '*.dll' | Where-Object Name -ne 'rustytranslate.dll' | Copy-Item -Destination windows-payload/
-          'VALIDATION ONLY: translation and OCR backends are not production-ready.' | Set-Content windows-payload/VALIDATION.txt
+          'VALIDATION ONLY: local inference requires installed translation models; OCR models are bundled.' | Set-Content windows-payload/VALIDATION.txt
           Compress-Archive -Path 'windows-payload/*' -DestinationPath "dist/$pkg-portable.zip" -Force
           @'
           #define AppName "RustyTranslate"
@@ -84,7 +91,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup exit $LASTEXITCODE" }
           if (-not (Test-Path "dist/$pkg-Setup.exe")) { throw 'Setup.exe missing' }
           Expand-Archive "dist/$pkg-portable.zip" -DestinationPath "$env:RUNNER_TEMP\rustytranslate-portable" -Force
-          if (-not (Test-Path "$env:RUNNER_TEMP\rustytranslate-portable\rustytranslate.exe")) { throw 'Portable ZIP missing exe' }
+          if (-not (Test-Path "$env:RUNNER_TEMP\rustytranslate-portable\rustytranslate.exe") -or -not (Test-Path "$env:RUNNER_TEMP\rustytranslate-portable\onnxruntime.dll")) { throw 'Portable ZIP missing exe or runtime' }
       - name: Smoke install and uninstall
         shell: pwsh
         run: |
@@ -95,7 +102,7 @@ jobs:
           if ($p.ExitCode -ne 0) { Get-Content $log -Tail 80; throw "Setup failed: $($p.ExitCode)" }
           $appdir = Join-Path $env:LOCALAPPDATA 'Programs\RustyTranslate Validation'
           $exe = Join-Path $appdir 'rustytranslate.exe'
-          if (-not (Test-Path $exe)) { throw 'App not installed' }
+          if (-not (Test-Path $exe) -or -not (Test-Path (Join-Path $appdir 'onnxruntime.dll'))) { throw 'App or runtime not installed' }
           $unins = Join-Path $appdir 'unins000.exe'
           $u = Start-Process $unins -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -PassThru -Wait
           if ($u.ExitCode -ne 0) { throw "Uninstall failed: $($u.ExitCode)" }
@@ -128,9 +135,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: linux-x64-validation
+      - name: Verify native inference runtime and model
+        run: |
+          python3 scripts/fetch_ort_runtime.py linux-x64 ort-runtime
+          python3 scripts/fetch_test_model.py "$RUNNER_TEMP/model-fixtures"
+          echo "ORT_DYLIB_PATH=$GITHUB_WORKSPACE/ort-runtime/libonnxruntime.so" >> "$GITHUB_ENV"
+          echo "RUSTYTRANSLATE_TEST_TRANSLATION_MODELS=$RUNNER_TEMP/model-fixtures" >> "$GITHUB_ENV"
+          ldd ort-runtime/libonnxruntime.so
       - name: Validate Rust build
         run: |
-          cargo tree --locked --no-default-features --features ci -i sherpa-onnx-sys
+          cargo tree --locked --no-default-features --features ci -i ort-sys
           cargo test --locked --release --no-default-features --features ci
           cargo build --locked --release --no-default-features --features ci --bin rustytranslate
       - name: Package native DEB
@@ -138,8 +152,11 @@ jobs:
         run: |
           set -euo pipefail
           version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
-          mkdir -p dist deb-stage/DEBIAN deb-stage/usr/bin deb-stage/usr/share/applications deb-stage/usr/share/pixmaps
+          mkdir -p dist deb-stage/DEBIAN deb-stage/usr/bin deb-stage/usr/share/applications deb-stage/usr/share/pixmaps deb-stage/usr/lib/rustytranslate deb-stage/usr/share/doc/rustytranslate
           install -m755 target/release/rustytranslate deb-stage/usr/bin/rustytranslate
+          install -m644 ort-runtime/*.so deb-stage/usr/lib/rustytranslate/
+          install -m644 ort-runtime/LICENSE ort-runtime/ThirdPartyNotices.txt deb-stage/usr/share/doc/rustytranslate/
+
           install -m644 assets/icons/icon.png deb-stage/usr/share/pixmaps/rustytranslate.png
           cat > deb-stage/usr/share/applications/rustytranslate.desktop <<'EOF'
           [Desktop Entry]
@@ -154,9 +171,9 @@ jobs:
           desktop-file-validate deb-stage/usr/share/applications/rustytranslate.desktop
           mkdir -p debian
           printf 'Source: rustytranslate\nMaintainer: ROCANSTUDIO <noreply@github.com>\n\nPackage: rustytranslate\nArchitecture: amd64\nDescription: RustyTranslate validation build\n' > debian/control
-          depends=$(dpkg-shlibdeps -O -e deb-stage/usr/bin/rustytranslate | sed -n 's/^shlibs:Depends=//p')
+          depends=$(dpkg-shlibdeps -O -e deb-stage/usr/bin/rustytranslate -e deb-stage/usr/lib/rustytranslate/libonnxruntime.so | sed -n 's/^shlibs:Depends=//p')
           test -n "$depends"
-          printf 'Package: rustytranslate\nVersion: %s\nArchitecture: amd64\nMaintainer: ROCANSTUDIO <noreply@github.com>\nSection: utils\nPriority: optional\nDepends: %s\nRecommends: libvulkan1, mesa-vulkan-drivers, xdg-desktop-portal\nDescription: RustyTranslate validation build; OCR and translation not production-ready\n' "$version" "$depends" > deb-stage/DEBIAN/control
+          printf 'Package: rustytranslate\nVersion: %s\nArchitecture: amd64\nMaintainer: ROCANSTUDIO <noreply@github.com>\nSection: utils\nPriority: optional\nDepends: %s\nRecommends: libvulkan1, mesa-vulkan-drivers, xdg-desktop-portal\nDescription: RustyTranslate validation build with local OCR and downloadable offline models\n' "$version" "$depends" > deb-stage/DEBIAN/control
           dpkg-deb --root-owner-group --build deb-stage "dist/rustytranslate-v${version}-linux-x64-validation.deb"
           dpkg-deb --info "dist/rustytranslate-v${version}-linux-x64-validation.deb"
           dpkg-deb --contents "dist/rustytranslate-v${version}-linux-x64-validation.deb"
@@ -178,13 +195,15 @@ jobs:
           echo 'c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d  linuxdeploy-x86_64.AppImage' | sha256sum -c -
           chmod +x linuxdeploy-x86_64.AppImage
           export LDAI_OUTPUT="rustytranslate-v${version}-linux-x64-validation.AppImage"
-          mkdir -p appimage-icons
+          mkdir -p appimage-icons RustyTranslate.AppDir/usr/lib RustyTranslate.AppDir/usr/share/doc/rustytranslate
+          cp ort-runtime/*.so RustyTranslate.AppDir/usr/lib/
+          cp ort-runtime/LICENSE ort-runtime/ThirdPartyNotices.txt RustyTranslate.AppDir/usr/share/doc/rustytranslate/
           convert assets/icons/icon.png -resize 512x512 appimage-icons/rustytranslate.png
           test "$(identify -format '%wx%h' appimage-icons/rustytranslate.png)" = 512x512
           ./linuxdeploy-x86_64.AppImage --appdir RustyTranslate.AppDir --executable target/release/rustytranslate --desktop-file deb-stage/usr/share/applications/rustytranslate.desktop --icon-file appimage-icons/rustytranslate.png --output appimage
           test -s "$LDAI_OUTPUT"
           mv "$LDAI_OUTPUT" dist/
-          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/dist/$LDAI_OUTPUT" --appimage-extract >/dev/null && test -x squashfs-root/AppRun && test -x squashfs-root/usr/bin/rustytranslate)
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/dist/$LDAI_OUTPUT" --appimage-extract >/dev/null && test -x squashfs-root/AppRun && test -x squashfs-root/usr/bin/rustytranslate && test -s squashfs-root/usr/lib/libonnxruntime.so)
       - uses: actions/upload-artifact@v6
         with:
           name: linux-x64-appimage-validation
@@ -219,10 +238,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: macos-${{ matrix.arch }}-validate
-      - name: Native runner and Sherpa pin
+      - name: Native runner and pinned ONNX Runtime
         run: |
           test "$(uname -m)" = "${{ matrix.macho }}"
-          cargo tree --locked --no-default-features --features ci --target ${{ matrix.target }} -i sherpa-onnx-sys
+          python3 scripts/fetch_ort_runtime.py macos-${{ matrix.arch }} ort-runtime
+          python3 scripts/fetch_test_model.py "$RUNNER_TEMP/model-fixtures"
+          echo "ORT_DYLIB_PATH=$GITHUB_WORKSPACE/ort-runtime/libonnxruntime.dylib" >> "$GITHUB_ENV"
+          echo "RUSTYTRANSLATE_TEST_TRANSLATION_MODELS=$RUNNER_TEMP/model-fixtures" >> "$GITHUB_ENV"
+          cargo tree --locked --no-default-features --features ci --target ${{ matrix.target }} -i ort-sys
       - name: Unit tests
         run: cargo test --locked --release --no-default-features --features ci --target ${{ matrix.target }}
       - name: Build native executable
@@ -236,7 +259,10 @@ jobs:
           stage="$RUNNER_TEMP/rustytranslate-dmg"
           app="$stage/RustyTranslate.app"
           binary="$app/Contents/MacOS/rustytranslate"
-          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks" dist
+          install -m755 ort-runtime/libonnxruntime.dylib "$app/Contents/Frameworks/"
+          install -m644 ort-runtime/LICENSE ort-runtime/ThirdPartyNotices.txt "$app/Contents/Resources/"
+          test "$(lipo -archs "$app/Contents/Frameworks/libonnxruntime.dylib")" = "${{ matrix.macho }}"
           install -m 755 target/${{ matrix.target }}/release/rustytranslate "$binary"
           install -m 644 assets/icons/rustytranslate.icns "$app/Contents/Resources/rustytranslate.icns"
           test "$(lipo -archs "$binary")" = "${{ matrix.macho }}"
@@ -261,6 +287,7 @@ jobs:
           plutil -insert LSApplicationCategoryType -string public.app-category.utilities "$app/Contents/Info.plist"
           plutil -insert NSHighResolutionCapable -bool YES "$app/Contents/Info.plist"
           plutil -lint "$app/Contents/Info.plist"
+          codesign --force --sign - "$app/Contents/Frameworks/libonnxruntime.dylib"
           codesign --force --sign - "$app"
           codesign --verify --strict --verbose=2 "$app"
           ln -s /Applications "$stage/Applications"
@@ -306,6 +333,10 @@ jobs:
           key: android-arm64-validation-${{ hashFiles('Cargo.lock') }}
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Verify Android native inference runtime
+        run: |
+          python3 scripts/fetch_ort_runtime.py android-arm64 android/app/src/main/jniLibs/arm64-v8a
+          readelf -h android/app/src/main/jniLibs/arm64-v8a/libonnxruntime.so | grep 'Machine:.*AArch64'
       - name: Cross-compile ARM64 Rust library
         run: |
           cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --locked --release --no-default-features --features android --lib
@@ -314,7 +345,7 @@ jobs:
           readelf -h "$SO" | grep 'Machine:.*AArch64'
           readelf --dyn-syms --wide "$SO" | grep ' android_main$'
           readelf -d "$SO"
-          if readelf -d "$SO" | grep 'libc++_shared.so'; then
+          if readelf -d "$SO" "$(dirname "$SO")/libonnxruntime.so" | grep 'libc++_shared.so'; then
             cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$(dirname "$SO")/"
           fi
       - uses: gradle/actions/setup-gradle@v5
@@ -335,13 +366,15 @@ jobs:
           grep "native-code: 'arm64-v8a'" apk-badging.txt
           grep "launchable-activity: name='com.google.androidgamesdk.GameActivity'" apk-badging.txt
           unzip -t "$APK"
+          unzip -p "$APK" lib/arm64-v8a/libonnxruntime.so > "$RUNNER_TEMP/ort-android.so"
+          readelf -h "$RUNNER_TEMP/ort-android.so" | grep 'Machine:.*AArch64'
           unzip -p "$APK" lib/arm64-v8a/librustytranslate.so > "$RUNNER_TEMP/rustytranslate-apk.so"
           readelf -h "$RUNNER_TEMP/rustytranslate-apk.so" | grep 'Machine:.*AArch64'
           VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
           test -n "$VERSION"
           mkdir -p dist/android
           cp "$APK" "dist/android/rustytranslate-v${VERSION}-android-arm64-debug-validation.apk"
-          echo 'Validation only: debug-signed; OCR and translation not production-ready; no device runtime tested.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Validation only: debug-signed; native inference runtime bundled; no Android device runtime tested.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
         with:
           name: android-arm64-apk-validation

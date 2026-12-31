@@ -4,6 +4,7 @@
 pub mod argos;
 pub mod cache;
 pub mod engine;
+pub mod model_catalog;
 #[cfg(feature = "opus-onnx")]
 pub mod opus_onnx;
 
@@ -12,7 +13,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use tracing::{debug, info, warn};
+use tracing::info;
 
 use crate::lang::Language;
 use crate::settings::{ModelManager, TranslationSettings};
@@ -78,13 +79,13 @@ mod mock_backend {
     }
 }
 
-/// Traductor principal que gestiona backends y cache
+/// Traductor principal: no engine lock is held during inference.
 pub struct Translator {
-    primary: Box<dyn TranslationBackend>,
-    fallback: Option<Box<dyn TranslationBackend>>,
+    primary: RwLock<Arc<dyn TranslationBackend>>,
     cache: Arc<TranslationCache>,
     settings: RwLock<TranslationSettings>,
-    _model_manager: Arc<ModelManager>,
+    model_manager: Arc<ModelManager>,
+    generation: std::sync::atomic::AtomicU64,
 }
 
 impl Translator {
@@ -94,124 +95,74 @@ impl Translator {
         cache: Arc<TranslationCache>,
     ) -> Self {
         let primary = Self::create_backend(settings.engine, model_manager.clone(), &settings);
-        let fallback: Option<Box<dyn TranslationBackend>> = None; // No fallback for now to avoid complexity
-
-        info!(
-            "Traductor inicializado: primary={}, fallback={}",
-            primary.name(),
-            fallback.as_ref().map(|f| f.name()).unwrap_or("none")
-        );
-
+        info!("Traductor inicializado: {}", primary.name());
         Self {
-            primary,
-            fallback,
+            primary: RwLock::new(primary),
             cache,
             settings: RwLock::new(settings),
-            _model_manager: model_manager,
+            model_manager,
+            generation: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
     fn create_backend(
         engine: TranslationEngine,
-        model_manager: Arc<ModelManager>,
+        manager: Arc<ModelManager>,
         settings: &TranslationSettings,
-    ) -> Box<dyn TranslationBackend> {
+    ) -> Arc<dyn TranslationBackend> {
         match engine {
             #[cfg(feature = "argos-translate")]
-            TranslationEngine::ArgosTranslate => Box::new(argos::ArgosBackend::new(
-                model_manager.clone(),
-                settings.clone(),
-            )),
+            TranslationEngine::ArgosTranslate => {
+                Arc::new(argos::ArgosBackend::new(manager, settings.clone()))
+            }
             #[cfg(feature = "opus-onnx")]
-            TranslationEngine::OpusOnnx => Box::new(opus_onnx::OpusOnnxBackend::new(
-                model_manager.clone(),
-                settings.clone(),
-            )),
-            TranslationEngine::Auto => Self::auto_backend(model_manager, settings),
+            TranslationEngine::OpusOnnx => {
+                Arc::new(opus_onnx::OpusOnnxBackend::new(manager, settings.clone()))
+            }
+            TranslationEngine::Auto => {
+                // In the distributed app, the native backend is available on desktop and Android.
+                #[cfg(feature = "opus-onnx")]
+                return Arc::new(opus_onnx::OpusOnnxBackend::new(manager, settings.clone()));
+                #[cfg(all(not(feature = "opus-onnx"), feature = "argos-translate"))]
+                return Arc::new(argos::ArgosBackend::new(manager, settings.clone()));
+                #[cfg(all(not(feature = "opus-onnx"), not(feature = "argos-translate")))]
+                return Arc::new(mock_backend::MockBackend);
+            }
         }
-    }
-
-    #[allow(unreachable_code, unused_variables)]
-    fn auto_backend(
-        model_manager: Arc<ModelManager>,
-        settings: &TranslationSettings,
-    ) -> Box<dyn TranslationBackend> {
-        // Priority: argos-translate (if models ready) -> opus-onnx -> argos -> mock.
-        // Cada combinación de features retorna antes del `unreachable!()`
-        // final (los bloques cfg anteriores cubren todos los casos).
-        #[cfg(feature = "argos-translate")]
-        if model_manager.is_translation_ready() {
-            return Box::new(argos::ArgosBackend::new(
-                model_manager.clone(),
-                settings.clone(),
-            ));
-        }
-        #[cfg(feature = "opus-onnx")]
-        return Box::new(opus_onnx::OpusOnnxBackend::new(
-            model_manager.clone(),
-            settings.clone(),
-        ));
-        #[cfg(all(not(feature = "opus-onnx"), feature = "argos-translate"))]
-        return Box::new(argos::ArgosBackend::new(
-            model_manager.clone(),
-            settings.clone(),
-        ));
-        #[cfg(all(not(feature = "argos-translate"), not(feature = "opus-onnx")))]
-        return Box::new(mock_backend::MockBackend);
-        unreachable!()
     }
 
     pub fn translate(&self, text: &str, from: Language, to: Language) -> Result<String> {
         if text.trim().is_empty() {
             return Ok(String::new());
         }
-
-        let settings = self.settings.read();
-        let cache_key = format!("{}:{}:{}", from.code(), to.code(), text);
-
-        if settings.cache_enabled {
-            if let Some(cached) = self.cache.get(&cache_key) {
-                debug!("Cache hit para: {} -> {}", from.code(), to.code());
-                return Ok(cached);
+        if to == Language::Auto {
+            return Err(anyhow::anyhow!("Selecciona un idioma de destino."));
+        }
+        let from = if from == Language::Auto {
+            crate::lang::LanguageDetector::new()
+                .detect(text)
+                .ok_or_else(|| anyhow::anyhow!("No se pudo detectar el idioma de origen"))?
+        } else {
+            from
+        };
+        if from == to {
+            return Ok(text.to_owned());
+        }
+        let generation = self.generation.load(std::sync::atomic::Ordering::Acquire);
+        let cache_enabled = self.settings.read().cache_enabled;
+        let key = format!("{generation}:{}:{}:{}", from.code(), to.code(), text);
+        if cache_enabled {
+            if let Some(value) = self.cache.get(&key) {
+                return Ok(value);
             }
         }
-
-        drop(settings);
-
-        let result = self.primary.translate(text, from, to);
-
-        match result {
-            Ok(translated) => {
-                if self.settings.read().cache_enabled {
-                    self.cache.insert(cache_key, translated.clone());
-                }
-                Ok(translated)
-            }
-            Err(e) => {
-                warn!("Error en backend principal {}: {}", self.primary.name(), e);
-
-                if let Some(fallback) = &self.fallback {
-                    info!("Intentando fallback: {}", fallback.name());
-                    let result = fallback.translate(text, from, to);
-
-                    match result {
-                        Ok(translated) => {
-                            if self.settings.read().cache_enabled {
-                                self.cache.insert(cache_key, translated.clone());
-                            }
-                            Ok(translated)
-                        }
-                        Err(e2) => Err(anyhow::anyhow!(
-                            "Ambos backends fallaron: primary={}, fallback={}",
-                            e,
-                            e2
-                        )),
-                    }
-                } else {
-                    Err(e)
-                }
-            }
+        let backend = self.primary.read().clone();
+        let translated = backend.translate(text, from, to)?;
+        if cache_enabled && self.generation.load(std::sync::atomic::Ordering::Acquire) == generation
+        {
+            self.cache.insert(key, translated.clone());
         }
+        Ok(translated)
     }
 
     pub fn translate_batch(
@@ -222,37 +173,22 @@ impl Translator {
     ) -> Vec<Result<String>> {
         texts.iter().map(|t| self.translate(t, from, to)).collect()
     }
-
     pub fn update_settings(&self, settings: TranslationSettings) {
+        let backend = Self::create_backend(settings.engine, self.model_manager.clone(), &settings);
+        *self.primary.write() = backend;
         *self.settings.write() = settings;
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.cache.clear();
     }
-
     pub fn supported_pairs(&self) -> Vec<(Language, Language)> {
-        let mut pairs = self.primary.supported_pairs();
-        if let Some(fallback) = &self.fallback {
-            for pair in fallback.supported_pairs() {
-                if !pairs.contains(&pair) {
-                    pairs.push(pair);
-                }
-            }
-        }
-        pairs
+        self.primary.read().supported_pairs()
     }
-
     pub fn is_ready(&self) -> bool {
-        self.primary.is_ready()
-            || self
-                .fallback
-                .as_ref()
-                .map(|f| f.is_ready())
-                .unwrap_or(false)
+        self.primary.read().is_ready()
     }
-
     pub fn shutdown(&self) {
-        self.primary.shutdown();
-        if let Some(fallback) = &self.fallback {
-            fallback.shutdown();
-        }
+        // Active requests keep a cloned Arc; dropping the app need not wait for inference.
     }
 }
 
