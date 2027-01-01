@@ -404,6 +404,10 @@ impl TraductorApp {
         // Android always uses the mobile layout, including landscape.
         // Narrow desktop windows use the same adaptive panels and enter text via egui.
         if cfg!(target_os = "android") || ctx.screen_rect().width() < 600.0 {
+            #[cfg(not(target_os = "android"))]
+            if self.settings_panel.leave_desktop() {
+                self.toast_info("Cambios de Ajustes no guardados descartados.");
+            }
             self.render_mobile(ctx);
             self.flush_ui_state(ctx);
             return;
@@ -423,10 +427,6 @@ impl TraductorApp {
                 ));
             }
         }
-        if matches!(self.mobile_tab, MobileTab::Settings | MobileTab::Models) {
-            self.mobile_tab = MobileTab::Translate;
-        }
-
         // Menú superior
         egui::TopBottomPanel::top("menu_bar")
             .frame(
@@ -467,7 +467,7 @@ impl TraductorApp {
                     ui.menu_button("Herramientas", |ui| {
                         if ui.button("Modelos offline…").clicked() {
                             self.models_panel.select_for_current(&self.state);
-                            self.models_panel.open();
+                            self.mobile_tab = MobileTab::Models;
                             ui.close_menu();
                         }
                         if ui.button("Capturar pantalla").clicked() {
@@ -475,7 +475,7 @@ impl TraductorApp {
                             ui.close_menu();
                         }
                         if ui.button("Configuración…").clicked() {
-                            self.state.ui_state.write().show_settings = true;
+                            self.mobile_tab = MobileTab::Settings;
                             ui.close_menu();
                         }
                     });
@@ -571,21 +571,27 @@ impl TraductorApp {
                         if ui
                             .add_sized(
                                 [ui.available_width(), 40.0],
-                                egui::Button::new("Modelos offline").wrap(),
+                                egui::Button::new("Modelos offline")
+                                    .wrap()
+                                    .rounding(8.0)
+                                    .selected(self.mobile_tab == MobileTab::Models),
                             )
                             .clicked()
                         {
                             self.models_panel.select_for_current(&self.state);
-                            self.models_panel.open();
+                            self.mobile_tab = MobileTab::Models;
                         }
                         if ui
                             .add_sized(
                                 [ui.available_width(), 40.0],
-                                egui::Button::new("Configuración").wrap(),
+                                egui::Button::new("Ajustes")
+                                    .wrap()
+                                    .rounding(8.0)
+                                    .selected(self.mobile_tab == MobileTab::Settings),
                             )
                             .clicked()
                         {
-                            self.state.ui_state.write().show_settings = true;
+                            self.mobile_tab = MobileTab::Settings;
                         }
                         ui.add_space(16.0);
                         ui.hyperlink_to("GitHub", "https://github.com/Rocan2007yt/RustyTranslate");
@@ -648,13 +654,23 @@ impl TraductorApp {
                                 egui::Image::new(logo).fit_to_exact_size(egui::vec2(32.0, 32.0)),
                             );
                         }
-                        for (tab, label) in tabs {
+                        for (tab, label) in tabs.into_iter().chain([
+                            (MobileTab::Settings, "Ajustes"),
+                            (MobileTab::Models, "Modelos offline"),
+                        ]) {
                             if ui.selectable_label(self.mobile_tab == tab, label).clicked() {
+                                if tab == MobileTab::Models && self.mobile_tab != MobileTab::Models
+                                {
+                                    self.models_panel.select_for_current(&self.state);
+                                }
                                 self.mobile_tab = tab;
                             }
                         }
                     });
                     ui.add_space(8.0);
+                }
+                if self.mobile_tab != MobileTab::Settings && self.settings_panel.leave_desktop() {
+                    self.toast_info("Cambios de Ajustes no guardados descartados.");
                 }
                 // Poll work even while another screen is visible.
                 if self.mobile_tab != MobileTab::Translate {
@@ -663,8 +679,10 @@ impl TraductorApp {
                 if self.mobile_tab != MobileTab::Ocr {
                     self.ocr_panel.poll_result(&self.state);
                 }
+                self.models_panel.poll();
                 let available_height = ui.available_height();
                 let scroll = egui::ScrollArea::vertical()
+                    .id_salt(format!("desktop_page_{:?}", self.mobile_tab))
                     .auto_shrink([false, false])
                     .show(ui, |ui| match self.mobile_tab {
                         MobileTab::Translate => {
@@ -723,7 +741,18 @@ impl TraductorApp {
                                 self.history_panel.show(ui, &self.state);
                             });
                         }
-                        _ => unreachable!(),
+                        MobileTab::Settings => {
+                            palette.heading(ui, "Ajustes", "Configura RustyTranslate a tu medida.");
+                            self.settings_panel.show_desktop(ui, &self.state, &palette);
+                        }
+                        MobileTab::Models => {
+                            palette.heading(
+                                ui,
+                                "Modelos offline",
+                                "Gestiona los idiomas disponibles sin conexión.",
+                            );
+                            self.models_panel.show_desktop(ui, &self.state, &palette);
+                        }
                     });
                 #[cfg(test)]
                 {
@@ -731,27 +760,21 @@ impl TraductorApp {
                 }
                 #[cfg(not(test))]
                 let _ = scroll;
-                self.models_panel.show(ui, &self.state);
                 if self.models_panel.take_installed() {
                     self.translator_panel.retry();
                 }
-                let (mut settings, mut about, open_image) = {
+                let (mut about, open_image) = {
                     let mut state = self.state.ui_state.write();
                     (
-                        state.show_settings,
                         state.show_about,
                         std::mem::take(&mut state.request_image_open),
                     )
                 };
-                if settings {
-                    self.settings_panel.show(ui, &self.state, &mut settings);
-                }
                 if about {
                     self.show_about_dialog(ui, &mut about);
                 }
                 {
                     let mut state = self.state.ui_state.write();
-                    state.show_settings = settings;
                     state.show_about = about;
                 }
                 if open_image {
@@ -1062,7 +1085,13 @@ mod tests {
         for theme in [crate::settings::Theme::Light, crate::settings::Theme::Dark] {
             app.state.settings.write().ui.theme = theme;
             for size in [[1200.0, 800.0], [880.0, 560.0], [640.0, 480.0]] {
-                for tab in [MobileTab::Translate, MobileTab::Ocr, MobileTab::History] {
+                for tab in [
+                    MobileTab::Translate,
+                    MobileTab::Ocr,
+                    MobileTab::History,
+                    MobileTab::Settings,
+                    MobileTab::Models,
+                ] {
                     app.mobile_tab = tab;
                     // Repeated frame settles egui's scroll and panel geometry.
                     for _ in 0..2 {
@@ -1081,6 +1110,54 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn desktop_settings_sections_and_model_errors_fit() {
+        let mut app = TraductorApp::from_settings(AppSettings::default(), vec![]);
+        let ctx = egui::Context::default();
+        for theme in [crate::settings::Theme::Light, crate::settings::Theme::Dark] {
+            app.state.settings.write().ui.theme = theme;
+            for size in [[1200.0, 800.0], [800.0, 600.0], [640.0, 480.0]] {
+                app.mobile_tab = MobileTab::Settings;
+                for page in [
+                    0,
+                    1,
+                    2,
+                    #[cfg(feature = "global-hotkeys")]
+                    3,
+                ] {
+                    app.settings_panel.set_test_desktop_page(page);
+                    for _ in 0..2 {
+                        test_frame(&mut app, &ctx, size, vec![]);
+                    }
+                    let (content, viewport) = app.desktop_bounds.unwrap();
+                    assert!(
+                        content.x <= viewport.width() + 2.0,
+                        "Settings {page:?} width overflow: {content:?} / {viewport:?}"
+                    );
+                }
+                app.mobile_tab = MobileTab::Models;
+                app.models_panel.set_test_desktop_status(Some(0.42), None);
+                for _ in 0..2 {
+                    test_frame(&mut app, &ctx, size, vec![]);
+                }
+                let (content, viewport) = app.desktop_bounds.unwrap();
+                assert!(
+                    content.x <= viewport.width() + 2.0,
+                    "Model progress width overflow: {content:?} / {viewport:?}"
+                );
+                app.models_panel.set_test_desktop_status(None, Some("No se pudo instalar: modelo no disponible. Revisa la conexión y vuelve a intentarlo.".into()));
+                for _ in 0..2 {
+                    test_frame(&mut app, &ctx, size, vec![]);
+                }
+                let (content, viewport) = app.desktop_bounds.unwrap();
+                assert!(
+                    content.x <= viewport.width() + 2.0,
+                    "Model error width overflow: {content:?} / {viewport:?}"
+                );
             }
         }
     }

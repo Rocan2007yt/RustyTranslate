@@ -128,3 +128,42 @@ impl Palette {
         painter.add(egui::Shape::mesh(mesh));
     }
 }
+
+/// Spanish labels remain legible with egui's bundled fonts (which lack
+/// several non-Latin scripts). Language IDs and translation behavior stay intact.
+pub(crate) fn language_label(language: crate::lang::Language) -> &'static str {
+    use crate::lang::Language::*;
+    match language {
+        Auto => "Auto-detectar",
+        Spanish => "Español",
+        English => "Inglés",
+        French => "Francés",
+        German => "Alemán",
+        Italian => "Italiano",
+        Portuguese => "Portugués",
+        Chinese => "Chino",
+        Japanese => "Japonés",
+        Korean => "Coreano",
+        Russian => "Ruso",
+        Arabic => "Árabe",
+        Dutch => "Neerlandés",
+        Polish => "Polaco",
+        Turkish => "Turco",
+        Greek => "Griego",
+        Hebrew => "Hebreo",
+        Swedish => "Sueco",
+        Danish => "Danés",
+        NorwegianBokmal => "Noruego",
+        Finnish => "Finés",
+        Czech => "Checo",
+        Hungarian => "Húngaro",
+        Romanian => "Rumano",
+        Ukrainian => "Ucraniano",
+        Hindi => "Hindi",
+        Thai => "Tailandés",
+        Vietnamese => "Vietnamita",
+        Indonesian => "Indonesio",
+        Malay => "Malayo",
+        Other => "Otro",
+    }
+}
