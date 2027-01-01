@@ -36,11 +36,11 @@ android {
         validation {
             initWith release
             debuggable false
-            applicationIdSuffix '.validation.final'
-            versionNameSuffix '-pruebas-final'
+            applicationIdSuffix '.validation.ui20270102'
+            versionNameSuffix '-pruebas-ui'
             signingConfig signingConfigs.debug
             matchingFallbacks = ['release']
-            resValue 'string', 'app_name', 'RustyTranslate Pruebas final'
+            resValue 'string', 'app_name', 'RustyTranslate Pruebas UI'
         }
     }
 

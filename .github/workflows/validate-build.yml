@@ -2,7 +2,7 @@
 name: Build and verify release candidates
 on:
   push:
-    branches: [fix/release-readiness, fix/windows-no-console, fix/desktop-ui-windows]
+    branches: [fix/release-readiness, fix/windows-no-console, fix/desktop-ui-windows, fix/android-ui-test-20270102]
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,6 +18,7 @@ env:
   CARGO_PROFILE_RELEASE_DEBUG: "0"
 jobs:
   build-windows:
+    if: github.ref != 'refs/heads/fix/android-ui-test-20270102'
     name: Windows x64 (Setup.exe + portable ZIP)
     runs-on: windows-2025
     timeout-minutes: 90
@@ -136,7 +137,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   build-linux:
-    if: github.ref != 'refs/heads/fix/windows-no-console' && github.ref != 'refs/heads/fix/desktop-ui-windows'
+    if: github.ref != 'refs/heads/fix/windows-no-console' && github.ref != 'refs/heads/fix/desktop-ui-windows' && github.ref != 'refs/heads/fix/android-ui-test-20270102'
     name: Linux x64 (DEB + AppImage validation)
     runs-on: ubuntu-22.04
     timeout-minutes: 90
@@ -265,7 +266,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   build-macos:
-    if: github.ref != 'refs/heads/fix/windows-no-console' && github.ref != 'refs/heads/fix/desktop-ui-windows'
+    if: github.ref != 'refs/heads/fix/windows-no-console' && github.ref != 'refs/heads/fix/desktop-ui-windows' && github.ref != 'refs/heads/fix/android-ui-test-20270102'
     name: macOS ${{ matrix.arch }} (DMG validation)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -468,9 +469,9 @@ jobs:
           test -s "$TEST_APK"
           "$TOOLS/apksigner" verify --verbose "$TEST_APK"
           "$TOOLS/aapt" dump badging "$TEST_APK" > pruebas-badging.txt
-          grep "package: name='com.rustytranslate.app.validation.final'" pruebas-badging.txt
-          grep "versionName='${VERSION}-pruebas-final'" pruebas-badging.txt
-          grep "application-label:'RustyTranslate Pruebas final'" pruebas-badging.txt
+          grep "package: name='com.rustytranslate.app.validation.ui20270102'" pruebas-badging.txt
+          grep "versionName='${VERSION}-pruebas-ui'" pruebas-badging.txt
+          grep "application-label:'RustyTranslate Pruebas UI'" pruebas-badging.txt
           grep "versionCode='$VERSION_CODE'" pruebas-badging.txt
           grep "native-code: 'arm64-v8a'" pruebas-badging.txt
           if grep -q "^application-debuggable" pruebas-badging.txt; then echo "Test APK is debuggable" >&2; exit 1; fi
@@ -489,7 +490,7 @@ jobs:
               print("Native Rust, ONNX Runtime and Java dex byte-identical across release-profile APKs")
           PY
           mkdir -p dist/android-pruebas
-          cp "$TEST_APK" "dist/android-pruebas/RustyTranslate-v${VERSION}-android-arm64-PRUEBAS-FINAL.apk"
+          cp "$TEST_APK" "dist/android-pruebas/RustyTranslate-v${VERSION}-android-arm64-PRUEBAS-UI.apk"
           echo 'Validation only: nondebuggable release-profile candidate with temporary certificate; native inference runtime bundled; physical device test required.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
         with:
