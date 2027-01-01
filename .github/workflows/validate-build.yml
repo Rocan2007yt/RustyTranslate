@@ -2,7 +2,7 @@
 name: Build and verify release candidates
 on:
   push:
-    branches: [fix/release-readiness, fix/windows-no-console]
+    branches: [fix/release-readiness, fix/windows-no-console, fix/desktop-ui-windows]
   workflow_dispatch:
 permissions:
   contents: read
@@ -136,7 +136,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   build-linux:
-    if: github.ref != 'refs/heads/fix/windows-no-console'
+    if: github.ref != 'refs/heads/fix/windows-no-console' && github.ref != 'refs/heads/fix/desktop-ui-windows'
     name: Linux x64 (DEB + AppImage validation)
     runs-on: ubuntu-22.04
     timeout-minutes: 90
@@ -265,7 +265,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   build-macos:
-    if: github.ref != 'refs/heads/fix/windows-no-console'
+    if: github.ref != 'refs/heads/fix/windows-no-console' && github.ref != 'refs/heads/fix/desktop-ui-windows'
     name: macOS ${{ matrix.arch }} (DMG validation)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -386,7 +386,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   build-android:
-    if: github.ref != 'refs/heads/fix/windows-no-console'
+    if: github.ref != 'refs/heads/fix/windows-no-console' && github.ref != 'refs/heads/fix/desktop-ui-windows'
     name: Android ARM64 (APK validation)
     runs-on: ubuntu-24.04
     timeout-minutes: 90

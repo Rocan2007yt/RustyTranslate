@@ -47,9 +47,24 @@ impl TranslatorPanel {
         self.set_text(String::new(), SourceType::Text);
     }
 
-    pub fn show(&mut self, ui: &mut Ui, state: &AppState) {
-        ui.heading("📝 Traductor de Texto");
-        ui.separator();
+    pub(crate) fn poll_desktop(&mut self, ctx: &egui::Context, state: &AppState) {
+        let (source, target) = {
+            let settings = state.settings.read();
+            (
+                settings.translation.source_lang,
+                settings.translation.target_lang,
+            )
+        };
+        self.update_job(ctx, state, source, target);
+    }
+
+    pub(crate) fn show_desktop(
+        &mut self,
+        ui: &mut Ui,
+        state: &AppState,
+        palette: &super::desktop::Palette,
+        available_height: f32,
+    ) {
         let (mut source_lang, mut target_lang) = {
             let settings = state.settings.read();
             (
@@ -57,74 +72,233 @@ impl TranslatorPanel {
                 settings.translation.target_lang,
             )
         };
-
-        ui.horizontal_wrapped(|ui| {
-            ui.label("De:");
-            egui::ComboBox::from_id_salt("source_lang")
-                .selected_text(format!("{} {}", source_lang.flag(), source_lang.name()))
-                .show_ui(ui, |ui| {
-                    for lang in Language::common() {
-                        ui.selectable_value(
-                            &mut source_lang,
-                            lang,
-                            format!("{} {}", lang.flag(), lang.name()),
-                        );
-                    }
-                });
-            if ui
-                .add_enabled(source_lang != Language::Auto, egui::Button::new("⇄"))
-                .clicked()
-            {
-                std::mem::swap(&mut source_lang, &mut target_lang);
-            }
-            ui.label("A:");
-            egui::ComboBox::from_id_salt("target_lang")
-                .selected_text(format!("{} {}", target_lang.flag(), target_lang.name()))
-                .show_ui(ui, |ui| {
-                    for lang in Language::common()
-                        .into_iter()
-                        .filter(|l| *l != Language::Auto)
-                    {
-                        ui.selectable_value(
-                            &mut target_lang,
-                            lang,
-                            format!("{} {}", lang.flag(), lang.name()),
-                        );
-                    }
-                });
+        let wide = ui.available_width() >= 560.0;
+        palette.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let width = ((ui.available_width() - 160.0) / 2.0).clamp(112.0, 420.0);
+            ui.horizontal_wrapped(|ui| {
+                egui::ComboBox::from_id_salt("source_lang")
+                    .width(width)
+                    .selected_text(format!(
+                        "De · {} {}",
+                        source_lang.flag(),
+                        source_lang.name()
+                    ))
+                    .show_ui(ui, |ui| {
+                        for lang in Language::common() {
+                            ui.selectable_value(
+                                &mut source_lang,
+                                lang,
+                                format!("{} {}", lang.flag(), lang.name()),
+                            );
+                        }
+                    });
+                if ui
+                    .add_enabled(
+                        source_lang != Language::Auto,
+                        egui::Button::new("Cambiar").min_size(egui::vec2(96.0, 32.0)),
+                    )
+                    .on_hover_text("Intercambiar idiomas")
+                    .clicked()
+                {
+                    std::mem::swap(&mut source_lang, &mut target_lang);
+                }
+                egui::ComboBox::from_id_salt("target_lang")
+                    .width(width)
+                    .selected_text(format!("A · {} {}", target_lang.flag(), target_lang.name()))
+                    .show_ui(ui, |ui| {
+                        for lang in Language::common()
+                            .into_iter()
+                            .filter(|l| *l != Language::Auto)
+                        {
+                            ui.selectable_value(
+                                &mut target_lang,
+                                lang,
+                                format!("{} {}", lang.flag(), lang.name()),
+                            );
+                        }
+                    });
+            });
         });
         state.set_languages(source_lang, target_lang);
-        ui.separator();
-
-        // On a narrow display, stack the editors rather than squeezing them.
-        if ui.available_width() < 500.0 {
-            self.source_editor(ui, source_lang);
-            self.update_job(ui.ctx(), state, source_lang, target_lang);
-            self.output_editor(ui, target_lang);
+        ui.add_space(8.0);
+        let height = if wide {
+            (available_height - 400.0).clamp(128.0, 480.0)
         } else {
+            160.0
+        };
+        if wide {
             ui.columns(2, |cols| {
-                self.source_editor(&mut cols[0], source_lang);
+                self.desktop_source(&mut cols[0], source_lang, palette, height);
                 self.update_job(cols[0].ctx(), state, source_lang, target_lang);
-                self.output_editor(&mut cols[1], target_lang);
+                self.desktop_output(&mut cols[1], target_lang, palette, height);
             });
+        } else {
+            self.desktop_source(ui, source_lang, palette, height);
+            self.update_job(ui.ctx(), state, source_lang, target_lang);
+            self.desktop_output(ui, target_lang, palette, height);
         }
-        if self.active.is_some() || self.pending.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Traduciendo...");
-            });
-        }
+        let busy = self.active.is_some();
+        let pending = self.pending.is_some();
+        ui.add_space(16.0);
+        ui.vertical_centered(|ui| {
+            let button = egui::Button::new(
+                RichText::new("Traducir")
+                    .strong()
+                    .size(16.0)
+                    .color(egui::Color32::from_rgb(23, 15, 8)),
+            )
+            .fill(egui::Color32::from_rgb(255, 143, 59))
+            .rounding(8.0);
+            if ui
+                .add_enabled(
+                    !busy
+                        && !self.source_text.trim().is_empty()
+                        && (pending || self.translated_text.is_empty()),
+                    button.min_size(egui::vec2(208.0, 48.0)),
+                )
+                .clicked()
+            {
+                if self.error.is_some() {
+                    self.retry();
+                }
+                self.update_job(ui.ctx(), state, source_lang, target_lang);
+                if let Some((_, deadline)) = self.pending.as_mut() {
+                    *deadline = Instant::now();
+                }
+                self.update_job(ui.ctx(), state, source_lang, target_lang);
+            }
+            if self.active.is_some() || self.pending.is_some() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Traduciendo...");
+                });
+            } else if !self.translated_text.is_empty() {
+                ui.label(
+                    RichText::new("Traducción guardada en el historial")
+                        .size(12.0)
+                        .color(palette.muted),
+                );
+            } else {
+                ui.label(
+                    RichText::new("Traducción automática al escribir")
+                        .size(12.0)
+                        .color(palette.muted),
+                );
+            }
+        });
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
             if ui.button("Reintentar").clicked() {
-                self.last_requested = None;
+                self.retry();
                 ui.ctx().request_repaint();
             }
         }
-        // Result already saved to history when accepted, not per keystroke.
-        if !self.translated_text.is_empty() {
-            ui.small("Traducción guardada en el historial");
-        }
+    }
+
+    fn desktop_source(
+        &mut self,
+        ui: &mut Ui,
+        lang: Language,
+        palette: &super::desktop::Palette,
+        height: f32,
+    ) {
+        palette.card().show(ui, |ui| {
+            ui.label(
+                RichText::new(format!("{}  Texto original", lang.flag()))
+                    .size(16.0)
+                    .strong(),
+            );
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .id_salt("desktop_source_scroll")
+                .max_height(height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), height],
+                            egui::TextEdit::multiline(&mut self.source_text)
+                                .hint_text("Escribe o pega texto aquí…")
+                                .desired_width(f32::INFINITY)
+                                .font(egui::TextStyle::Body),
+                        )
+                        .changed()
+                    {
+                        self.source_type = Some(SourceType::Text);
+                    }
+                });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Pegar").clicked() {
+                    #[cfg(not(target_os = "android"))]
+                    match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
+                        Ok(text) => self.set_text(text, SourceType::Clipboard),
+                        Err(e) => {
+                            self.error = Some(format!("No se pudo leer el portapapeles: {e}"))
+                        }
+                    }
+                    #[cfg(target_os = "android")]
+                    if let Err(e) = crate::android_bridge::read_clipboard(ui.ctx()) {
+                        self.error = Some(e.to_string());
+                    }
+                }
+                if ui.button("Limpiar").clicked() {
+                    self.clear();
+                }
+            });
+        });
+    }
+
+    fn desktop_output(
+        &mut self,
+        ui: &mut Ui,
+        lang: Language,
+        palette: &super::desktop::Palette,
+        height: f32,
+    ) {
+        palette.card().show(ui, |ui| {
+            ui.label(
+                RichText::new(format!("{}  Traducción", lang.flag()))
+                    .size(16.0)
+                    .strong(),
+            );
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .id_salt("desktop_output_scroll")
+                .max_height(height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add_sized(
+                        [ui.available_width(), height],
+                        egui::TextEdit::multiline(&mut self.translated_text)
+                            .hint_text("La traducción aparecerá aquí…")
+                            .desired_width(f32::INFINITY)
+                            .font(egui::TextStyle::Body)
+                            .interactive(false),
+                    );
+                });
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        !self.translated_text.is_empty(),
+                        egui::Button::new("Copiar"),
+                    )
+                    .clicked()
+                {
+                    #[cfg(not(target_os = "android"))]
+                    ui.ctx().copy_text(self.translated_text.clone());
+                    #[cfg(target_os = "android")]
+                    if let Err(e) = crate::android_bridge::copy_clipboard(
+                        ui.ctx(),
+                        self.translated_text.clone(),
+                    ) {
+                        self.error = Some(e.to_string());
+                    }
+                }
+            });
+        });
     }
 
     #[cfg(test)]
@@ -397,75 +571,6 @@ impl TranslatorPanel {
                     ui.add(egui::Label::new(&self.translated_text).wrap());
                 }
             });
-    }
-
-    fn source_editor(&mut self, ui: &mut Ui, language: Language) {
-        ui.label(
-            RichText::new(format!("{} Texto original", language.flag()))
-                .size(14.0)
-                .strong(),
-        );
-        ui.add_space(4.0);
-        let response = egui::TextEdit::multiline(&mut self.source_text)
-            .hint_text("Escribe o pega texto aquí...")
-            .desired_rows(10)
-            .desired_width(f32::INFINITY)
-            .font(egui::FontId::proportional(15.0))
-            .frame(true)
-            .show(ui);
-        if response.response.changed() {
-            self.source_type = Some(SourceType::Text);
-        }
-        ui.horizontal_wrapped(|ui| {
-            #[cfg(target_os = "android")]
-            if ui.button("📋 Pegar").clicked() {
-                if let Err(e) = crate::android_bridge::read_clipboard(ui.ctx()) {
-                    self.error = Some(e.to_string());
-                }
-            }
-            #[cfg(not(target_os = "android"))]
-            if ui.button("📋 Pegar").clicked() {
-                match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
-                    Ok(text) => self.set_text(text, SourceType::Clipboard),
-                    Err(e) => self.error = Some(format!("No se pudo leer el portapapeles: {e}")),
-                }
-            }
-            if ui.button("🗑️ Limpiar").clicked() {
-                self.clear();
-            }
-        });
-    }
-
-    fn output_editor(&mut self, ui: &mut Ui, language: Language) {
-        ui.label(
-            RichText::new(format!("{} Traducción", language.flag()))
-                .size(14.0)
-                .strong(),
-        );
-        ui.add_space(4.0);
-        egui::TextEdit::multiline(&mut self.translated_text)
-            .hint_text("La traducción aparecerá aquí...")
-            .desired_rows(10)
-            .desired_width(f32::INFINITY)
-            .font(egui::FontId::proportional(15.0))
-            .interactive(false)
-            .show(ui);
-        if ui
-            .add_enabled(
-                !self.translated_text.is_empty(),
-                egui::Button::new("📋 Copiar"),
-            )
-            .clicked()
-        {
-            #[cfg(target_os = "android")]
-            if let Err(e) =
-                crate::android_bridge::copy_clipboard(ui.ctx(), self.translated_text.clone())
-            {
-                self.error = Some(e.to_string());
-            }
-            #[cfg(not(target_os = "android"))]
-            ui.ctx().copy_text(self.translated_text.clone());
-        }
     }
 
     fn update_job(&mut self, ctx: &egui::Context, state: &AppState, from: Language, to: Language) {

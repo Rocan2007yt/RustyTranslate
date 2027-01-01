@@ -63,13 +63,12 @@ impl OcrPanel {
     }
 
     pub fn show(&mut self, ui: &mut Ui, state: &AppState) {
-        ui.heading("📷 OCR - Imagen a Texto");
         ui.separator();
         let ocr_ready = state.ocr_engine.is_ready();
         ui.label(if ocr_ready {
-            "✅ Listo"
+            "Listo"
         } else {
-            "⚠️ OCR no disponible: comprueba el motor y los modelos."
+            "OCR no disponible: comprueba el motor y los modelos."
         });
         ui.separator();
 
@@ -88,9 +87,9 @@ impl OcrPanel {
             ui.style().visuals.widgets.noninteractive.bg_stroke,
         );
         let hint = if cfg!(target_os = "android") {
-            "📁 Pulsa para seleccionar una imagen"
+            "Pulsa para seleccionar una imagen"
         } else {
-            "📁 Arrastra una imagen aquí\no pulsa para seleccionar"
+            "Arrastra una imagen aquí\no pulsa para seleccionar"
         };
         painter.text(
             rect.center(),
@@ -134,7 +133,7 @@ impl OcrPanel {
                     Err(e) => self.error = Some(format!("No se pudo abrir la imagen: {e}")),
                 }
             }
-            if ui.button("📋 Pegar imagen").clicked() {
+            if ui.button("Pegar imagen").clicked() {
                 match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_image()) {
                     Ok(data) => {
                         if let Some(img) = RgbaImage::from_raw(
@@ -157,7 +156,7 @@ impl OcrPanel {
 
         if let Some(img) = &self.image {
             ui.separator();
-            ui.label("📷 Imagen cargada:");
+            ui.label("Imagen cargada:");
             if self.texture.is_none() {
                 // Limit the preview texture; OCR still receives the original image.
                 let preview = thumbnail(img, 1600);
@@ -181,13 +180,13 @@ impl OcrPanel {
                 if ui
                     .add_enabled(
                         self.active.is_none(),
-                        egui::Button::new(RichText::new("🔍 Procesar OCR").size(16.0)),
+                        egui::Button::new(RichText::new("Procesar OCR").size(16.0)),
                     )
                     .clicked()
                 {
                     self.start_job(ui.ctx(), state);
                 }
-                if ui.button("🗑️ Limpiar").clicked() {
+                if ui.button("Limpiar").clicked() {
                     self.clear();
                 }
             });
@@ -203,16 +202,16 @@ impl OcrPanel {
         }
         if let Some(result) = &self.result {
             ui.separator();
-            ui.heading("📄 Resultado OCR");
+            ui.heading("Resultado OCR");
             ui.label(&result.ocr.text);
-            if ui.button("📋 Copiar texto OCR").clicked() {
+            if ui.button("Copiar texto OCR").clicked() {
                 copy_text(ui.ctx(), result.ocr.text.clone());
             }
             match &result.translation {
                 Some(Ok(record)) => {
-                    ui.heading("🌐 Traducción");
+                    ui.heading("Traducción");
                     ui.label(&record.translated_text);
-                    if ui.button("📋 Copiar traducción").clicked() {
+                    if ui.button("Copiar traducción").clicked() {
                         copy_text(ui.ctx(), record.translated_text.clone());
                     }
                 }
@@ -229,7 +228,7 @@ impl OcrPanel {
         }
     }
 
-    fn poll_result(&mut self, state: &AppState) {
+    pub(crate) fn poll_result(&mut self, state: &AppState) {
         // Publish OCR immediately. Translation is separate and must never
         // hide detected text, even when the offline model is slow or absent.
         loop {

@@ -132,21 +132,20 @@ impl HistoryPanel {
     }
 
     pub fn show(&mut self, ui: &mut Ui, state: &AppState) {
-        ui.heading("📜 Historial de Traducciones");
         ui.separator();
 
         // Filtro
         ui.horizontal(|ui| {
-            ui.label("🔍 Buscar:");
+            ui.label("Buscar:");
             ui.text_edit_singleline(&mut self.filter_text);
         });
         ui.separator();
 
         // Toolbar
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let count = state.history.read().len();
-            ui.label(format!("📊 {} traducciones", count));
-            if ui.button("🗑️ Limpiar").clicked() {
+            ui.label(format!("{} traducciones", count));
+            if ui.button("Limpiar").clicked() {
                 self.clear_confirmation = true;
             }
             #[cfg(not(target_os = "android"))]
@@ -195,7 +194,7 @@ impl HistoryPanel {
         drop(history);
 
         if records.is_empty() {
-            ui.centered_and_justified(|ui| {
+            ui.vertical_centered(|ui| {
                 ui.label(
                     RichText::new("Historial vacío")
                         .size(16.0)
@@ -263,7 +262,7 @@ impl HistoryPanel {
             ui.label(&record.source_text);
             ui.label("Traducción:");
             ui.label(&record.translated_text);
-            if ui.button("📋 Copiar traducción").clicked() {
+            if ui.button("Copiar traducción").clicked() {
                 #[cfg(target_os = "android")]
                 if let Err(e) =
                     crate::android_bridge::copy_clipboard(ui.ctx(), record.translated_text.clone())

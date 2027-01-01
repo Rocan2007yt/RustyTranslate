@@ -1,6 +1,7 @@
 //! Módulos de interfaz de usuario
 
 pub mod components;
+pub(crate) mod desktop;
 pub mod history_panel;
 pub mod mobile_input;
 pub mod models_panel;

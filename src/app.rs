@@ -99,6 +99,9 @@ pub struct TraductorApp {
     history_panel: HistoryPanel,
     models_panel: ModelsPanel,
     mobile_tab: MobileTab,
+    desktop_logo: Option<egui::TextureHandle>,
+    #[cfg(test)]
+    desktop_bounds: Option<(egui::Vec2, egui::Rect)>,
     #[cfg(test)]
     mobile_bounds: Option<(egui::Rect, egui::Rect)>,
     #[cfg(feature = "global-hotkeys")]
@@ -174,6 +177,9 @@ impl TraductorApp {
             history_panel,
             models_panel: ModelsPanel::default(),
             mobile_tab: MobileTab::Translate,
+            desktop_logo: None,
+            #[cfg(test)]
+            desktop_bounds: None,
             #[cfg(test)]
             mobile_bounds: None,
             #[cfg(feature = "global-hotkeys")]
@@ -324,6 +330,7 @@ impl TraductorApp {
                                 data.bytes.into_owned(),
                             ) {
                                 self.ocr_panel.load_image(img);
+                                self.mobile_tab = MobileTab::Ocr;
                                 self.state.ui_state.write().show_ocr = true;
                             }
                         }
@@ -402,221 +409,355 @@ impl TraductorApp {
             return;
         }
 
+        let palette = crate::ui::desktop::Palette::new(ctx.style().visuals.dark_mode);
+        if self.desktop_logo.is_none() {
+            if let Ok(logo) = image::load_from_memory(include_bytes!("../assets/icons/icon.png")) {
+                let logo = logo.thumbnail(96, 96).to_rgba8();
+                self.desktop_logo = Some(ctx.load_texture(
+                    "rustytranslate-original-logo",
+                    egui::ColorImage::from_rgba_unmultiplied(
+                        [logo.width() as usize, logo.height() as usize],
+                        logo.as_raw(),
+                    ),
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+        }
+        if matches!(self.mobile_tab, MobileTab::Settings | MobileTab::Models) {
+            self.mobile_tab = MobileTab::Translate;
+        }
+
         // Menú superior
-        egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
-            egui::menu::bar(ui, |ui| {
-                ui.menu_button("📁 Archivo", |ui| {
-                    if ui.button("📄 Nuevo").clicked() {
-                        self.translator_panel.clear();
-                        ui.close_menu();
-                    }
-                    if ui.button("📂 Abrir imagen...").clicked() {
-                        self.state.ui_state.write().request_image_open = true;
-                        ui.close_menu();
-                    }
-                    ui.separator();
-                    if ui.button("❌ Salir").clicked() {
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                });
-
-                ui.menu_button("✏️ Editar", |ui| {
-                    if ui.button("🔄 Intercambiar idiomas").clicked() {
-                        self.swap_languages();
-                        ui.close_menu();
-                    }
-                });
-
-                ui.menu_button("🔧 Herramientas", |ui| {
-                    if ui.button("📦 Modelos offline...").clicked() {
-                        self.models_panel.open();
-                        ui.close_menu();
-                    }
-                    if ui.button("⚙️ Configuración...").clicked() {
-                        self.state.ui_state.write().show_settings = true;
-                        ui.close_menu();
-                    }
-                });
-
-                ui.menu_button("❓ Ayuda", |ui| {
-                    if ui.button("ℹ️ Acerca de").clicked() {
-                        self.state.ui_state.write().show_about = true;
-                        ui.close_menu();
-                    }
-                });
-
-                if self.state.settings.read().ui.show_statusbar {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let trans_ready = self.state.translator.is_ready();
-                        let ocr_ready = self.state.ocr_engine.is_ready();
-                        let (color, text) = if trans_ready && ocr_ready {
-                            (egui::Color32::GREEN, "✅ Modelos listos")
-                        } else if trans_ready || ocr_ready {
-                            (egui::Color32::YELLOW, "⚠️ Modelos parciales")
-                        } else {
-                            (egui::Color32::RED, "❌ Modelos faltantes")
-                        };
-                        ui.colored_label(color, text);
+        egui::TopBottomPanel::top("menu_bar")
+            .frame(
+                egui::Frame::none()
+                    .fill(palette.sidebar)
+                    .inner_margin(egui::Margin::symmetric(16.0, 8.0)),
+            )
+            .show(ctx, |ui| {
+                palette.style(ui);
+                egui::menu::bar(ui, |ui| {
+                    ui.menu_button("Archivo", |ui| {
+                        if ui.button("Nuevo").clicked() {
+                            self.translator_panel.clear();
+                            self.mobile_tab = MobileTab::Translate;
+                            ui.close_menu();
+                        }
+                        if ui.button("Abrir imagen…").clicked() {
+                            self.state.ui_state.write().request_image_open = true;
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button("Salir").clicked() {
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
                     });
-                }
+
+                    ui.menu_button("Editar", |ui| {
+                        if ui.button("Intercambiar idiomas").clicked() {
+                            self.swap_languages();
+                            ui.close_menu();
+                        }
+                        if ui.button("Traducir portapapeles").clicked() {
+                            self.translate_clipboard(ui.ctx());
+                            ui.close_menu();
+                        }
+                    });
+
+                    ui.menu_button("Herramientas", |ui| {
+                        if ui.button("Modelos offline…").clicked() {
+                            self.models_panel.select_for_current(&self.state);
+                            self.models_panel.open();
+                            ui.close_menu();
+                        }
+                        if ui.button("Capturar pantalla").clicked() {
+                            self.capture_screen();
+                            ui.close_menu();
+                        }
+                        if ui.button("Configuración…").clicked() {
+                            self.state.ui_state.write().show_settings = true;
+                            ui.close_menu();
+                        }
+                    });
+
+                    ui.menu_button("Ayuda", |ui| {
+                        if ui.button("Acerca de").clicked() {
+                            self.state.ui_state.write().show_about = true;
+                            ui.close_menu();
+                        }
+                    });
+                });
             });
-        });
 
-        // Panel lateral
-        let toolbar = self.state.settings.read().ui.show_toolbar;
-        if toolbar && ctx.screen_rect().width() >= 700.0 {
-            egui::SidePanel::left("side_panel")
-                .min_width(200.0)
-                .max_width(280.0)
+        let tabs = [
+            (MobileTab::Translate, "Traductor"),
+            (MobileTab::Ocr, "OCR / Imagen"),
+            (MobileTab::History, "Historial"),
+        ];
+        let toolbar =
+            self.state.settings.read().ui.show_toolbar && ctx.screen_rect().width() >= 880.0;
+        if toolbar {
+            egui::SidePanel::left("desktop_sidebar")
+                .exact_width(232.0)
+                .resizable(false)
+                .frame(
+                    egui::Frame::none()
+                        .fill(palette.sidebar)
+                        .inner_margin(egui::Margin::same(16.0)),
+                )
                 .show(ctx, |ui| {
-                    let mut ui_state = self.state.ui_state.write();
-
-                    ui.heading("🌐 RustyTranslate");
-                    ui.separator();
-
-                    // Panel buttons - use indices to avoid borrow checker issues
-                    let panels = [
-                        ("📝", "Traductor", 0),
-                        ("📷", "OCR / Imagen", 1),
-                        ("📜", "Historial", 2),
-                    ];
-
-                    let show_vals = [
-                        ui_state.show_translator,
-                        ui_state.show_ocr,
-                        ui_state.show_history,
-                    ];
-
-                    for (icon, label, idx) in panels {
-                        let mut visible = show_vals[idx];
-                        let btn = egui::Button::new(
-                            egui::RichText::new(format!("{}  {}", icon, label)).size(16.0),
-                        )
-                        .fill(if visible {
-                            ui.style().visuals.selection.bg_fill
-                        } else {
-                            egui::Color32::TRANSPARENT
-                        })
-                        .frame(true)
-                        .min_size([180.0, 40.0].into());
-                        if ui.add(btn).clicked() {
-                            visible = !visible;
-                            match idx {
-                                0 => ui_state.show_translator = visible,
-                                1 => ui_state.show_ocr = visible,
-                                2 => ui_state.show_history = visible,
-                                _ => {}
+                    palette.style(ui);
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if let Some(logo) = &self.desktop_logo {
+                                ui.add(
+                                    egui::Image::new(logo)
+                                        .fit_to_exact_size(egui::vec2(40.0, 40.0)),
+                                );
+                            }
+                            ui.vertical(|ui| {
+                                ui.label(egui::RichText::new("RustyTranslate").size(17.0).strong());
+                                ui.label(
+                                    egui::RichText::new("ROCAN Studio")
+                                        .size(12.0)
+                                        .color(palette.muted),
+                                );
+                            });
+                        });
+                        ui.add_space(24.0);
+                        ui.label(
+                            egui::RichText::new("ESPACIO DE TRABAJO")
+                                .size(11.0)
+                                .color(palette.muted),
+                        );
+                        for (tab, label) in tabs {
+                            if ui
+                                .add_sized(
+                                    [ui.available_width(), 40.0],
+                                    egui::Button::new(label)
+                                        .rounding(8.0)
+                                        .wrap()
+                                        .selected(self.mobile_tab == tab),
+                                )
+                                .clicked()
+                            {
+                                self.mobile_tab = tab;
                             }
                         }
-                    }
-
-                    drop(ui_state); // no panel/action may run with a shared state guard held
-                    ui.separator();
-
-                    let (mut source, mut target) = {
-                        let settings = self.state.settings.read();
-                        (
-                            settings.translation.source_lang,
-                            settings.translation.target_lang,
-                        )
-                    };
-                    ui.label("Idiomas:");
-                    ui.horizontal(|ui| {
-                        self.language_combo(ui, "De:", &mut source, true);
-                        ui.add(egui::Label::new("→").selectable(false));
-                        self.language_combo(ui, "A:", &mut target, false);
-                    });
-
-                    self.state.set_languages(source, target);
-                    ui.separator();
-
-                    ui.label("Acciones rápidas:");
-                    if ui.button("🔄 Intercambiar").clicked() {
-                        self.swap_languages();
-                    }
-                    if ui.button("📋 Traducir portapapeles").clicked() {
-                        self.translate_clipboard(ui.ctx());
-                    }
-                    if ui.button("📷 Capturar pantalla").clicked() {
-                        self.capture_screen();
-                    }
-
-                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-                        ui.separator();
-                        ui.small(format!("v{}", env!("CARGO_PKG_VERSION")));
+                        ui.add_space(24.0);
+                        ui.label(
+                            egui::RichText::new("ACCIONES RÁPIDAS")
+                                .size(11.0)
+                                .color(palette.muted),
+                        );
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 40.0],
+                                egui::Button::new("Traducir portapapeles").wrap(),
+                            )
+                            .clicked()
+                        {
+                            self.translate_clipboard(ui.ctx());
+                        }
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 40.0],
+                                egui::Button::new("Capturar pantalla").wrap(),
+                            )
+                            .clicked()
+                        {
+                            self.capture_screen();
+                        }
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 40.0],
+                                egui::Button::new("Modelos offline").wrap(),
+                            )
+                            .clicked()
+                        {
+                            self.models_panel.select_for_current(&self.state);
+                            self.models_panel.open();
+                        }
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 40.0],
+                                egui::Button::new("Configuración").wrap(),
+                            )
+                            .clicked()
+                        {
+                            self.state.ui_state.write().show_settings = true;
+                        }
+                        ui.add_space(16.0);
                         ui.hyperlink_to("GitHub", "https://github.com/Rocan2007yt/RustyTranslate");
                     });
                 });
         }
-
-        // Panel central
-        egui::CentralPanel::default().show(ctx, |ui| {
-            let mut ui_state = self.state.ui_state.write();
-
-            egui::TopBottomPanel::top("main_tabs").show_inside(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    let tabs = [("📝 Traductor", 0), ("📷 OCR", 1), ("📜 Historial", 2)];
-                    let show_vals = [
-                        ui_state.show_translator,
-                        ui_state.show_ocr,
-                        ui_state.show_history,
-                    ];
-                    for (label, idx) in tabs {
-                        let mut active = show_vals[idx];
-                        let response = ui.selectable_label(active, label);
-                        if response.clicked() {
-                            active = !active;
-                            match idx {
-                                0 => ui_state.show_translator = active,
-                                1 => ui_state.show_ocr = active,
-                                2 => ui_state.show_history = active,
-                                _ => {}
+        if self.state.settings.read().ui.show_statusbar {
+            egui::TopBottomPanel::bottom("desktop_status")
+                .frame(
+                    egui::Frame::none()
+                        .fill(palette.sidebar)
+                        .inner_margin(egui::Margin::symmetric(16.0, 8.0)),
+                )
+                .show(ctx, |ui| {
+                    palette.style(ui);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            egui::RichText::new("Procesamiento local")
+                                .size(12.0)
+                                .color(palette.muted),
+                        );
+                        let (trans, ocr) = (
+                            self.state.translator.is_ready(),
+                            self.state.ocr_engine.is_ready(),
+                        );
+                        let label = if trans && ocr {
+                            "Modelos listos"
+                        } else if trans || ocr {
+                            "Modelos parciales"
+                        } else {
+                            "Modelos faltantes"
+                        };
+                        ui.colored_label(
+                            if trans && ocr {
+                                palette.text
+                            } else {
+                                ui.visuals().warn_fg_color
+                            },
+                            label,
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.small(format!("ROCAN Studio  ·  v{}", env!("CARGO_PKG_VERSION")));
+                        });
+                    });
+                });
+        }
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::none()
+                    .fill(palette.background)
+                    .inner_margin(egui::Margin::same(24.0)),
+            )
+            .show(ctx, |ui| {
+                palette.style(ui);
+                palette.ambient(ui);
+                if !toolbar {
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(logo) = &self.desktop_logo {
+                            ui.add(
+                                egui::Image::new(logo).fit_to_exact_size(egui::vec2(32.0, 32.0)),
+                            );
+                        }
+                        for (tab, label) in tabs {
+                            if ui.selectable_label(self.mobile_tab == tab, label).clicked() {
+                                self.mobile_tab = tab;
                             }
                         }
-                    }
-                });
+                    });
+                    ui.add_space(8.0);
+                }
+                // Poll work even while another screen is visible.
+                if self.mobile_tab != MobileTab::Translate {
+                    self.translator_panel.poll_desktop(ui.ctx(), &self.state);
+                }
+                if self.mobile_tab != MobileTab::Ocr {
+                    self.ocr_panel.poll_result(&self.state);
+                }
+                let available_height = ui.available_height();
+                let scroll = egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| match self.mobile_tab {
+                        MobileTab::Translate => {
+                            palette.heading(
+                                ui,
+                                "Traductor",
+                                "Traduce texto de forma privada, sin conexión.",
+                            );
+                            self.translator_panel.show_desktop(
+                                ui,
+                                &self.state,
+                                &palette,
+                                available_height,
+                            );
+                        }
+                        MobileTab::Ocr => {
+                            palette.heading(
+                                ui,
+                                "OCR / Imagen",
+                                "Extrae el texto de una imagen y tradúcelo.",
+                            );
+                            palette.card().show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                let (mut source, mut target) = {
+                                    let settings = self.state.settings.read();
+                                    (
+                                        settings.translation.source_lang,
+                                        settings.translation.target_lang,
+                                    )
+                                };
+                                ui.horizontal_wrapped(|ui| {
+                                    self.language_combo(ui, "De:", &mut source, true);
+                                    if ui
+                                        .add_enabled(
+                                            source != Language::Auto,
+                                            egui::Button::new("Cambiar"),
+                                        )
+                                        .clicked()
+                                    {
+                                        std::mem::swap(&mut source, &mut target);
+                                    }
+                                    self.language_combo(ui, "A:", &mut target, false);
+                                });
+                                self.state.set_languages(source, target);
+                                self.ocr_panel.show(ui, &self.state);
+                            });
+                        }
+                        MobileTab::History => {
+                            palette.heading(
+                                ui,
+                                "Historial",
+                                "Consulta, busca y exporta tus traducciones guardadas.",
+                            );
+                            palette.card().show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                self.history_panel.show(ui, &self.state);
+                            });
+                        }
+                        _ => unreachable!(),
+                    });
+                #[cfg(test)]
+                {
+                    self.desktop_bounds = Some((scroll.content_size, scroll.inner_rect));
+                }
+                #[cfg(not(test))]
+                let _ = scroll;
+                self.models_panel.show(ui, &self.state);
+                if self.models_panel.take_installed() {
+                    self.translator_panel.retry();
+                }
+                let (mut settings, mut about, open_image) = {
+                    let mut state = self.state.ui_state.write();
+                    (
+                        state.show_settings,
+                        state.show_about,
+                        std::mem::take(&mut state.request_image_open),
+                    )
+                };
+                if settings {
+                    self.settings_panel.show(ui, &self.state, &mut settings);
+                }
+                if about {
+                    self.show_about_dialog(ui, &mut about);
+                }
+                {
+                    let mut state = self.state.ui_state.write();
+                    state.show_settings = settings;
+                    state.show_about = about;
+                }
+                if open_image {
+                    self.handle_image_open_dialog(ui.ctx());
+                }
             });
-
-            // Take a small snapshot, then release the guard before rendering
-            // panels or dialogs (they can mutate shared state independently).
-            let (translator, ocr, history, mut settings, mut about, open_image) = (
-                ui_state.show_translator,
-                ui_state.show_ocr,
-                ui_state.show_history,
-                ui_state.show_settings,
-                ui_state.show_about,
-                std::mem::take(&mut ui_state.request_image_open),
-            );
-            drop(ui_state);
-
-            // Scroll on small displays rather than clipping OCR/history.
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                if translator {
-                    self.translator_panel.show(ui, &self.state);
-                }
-                if ocr {
-                    self.ocr_panel.show(ui, &self.state);
-                }
-                if history {
-                    self.history_panel.show(ui, &self.state);
-                }
-            });
-            self.models_panel.show(ui, &self.state);
-            if settings {
-                self.settings_panel.show(ui, &self.state, &mut settings);
-            }
-            if about {
-                self.show_about_dialog(ui, &mut about);
-            }
-            {
-                let mut state = self.state.ui_state.write();
-                state.show_settings = settings;
-                state.show_about = about;
-            }
-            if open_image {
-                self.handle_image_open_dialog(ui.ctx());
-            }
-        });
 
         self.flush_ui_state(ctx);
     }
@@ -816,6 +957,7 @@ impl TraductorApp {
         match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
             Ok(text) if !text.trim().is_empty() => {
                 self.translator_panel.set_text(text, SourceType::Clipboard);
+                self.mobile_tab = MobileTab::Translate;
                 self.state.ui_state.write().show_translator = true;
             }
             Ok(_) => self.toast_info("El portapapeles no contiene texto."),
@@ -846,6 +988,7 @@ impl TraductorApp {
             match crate::utils::image::load_image(&path) {
                 Ok(img) => {
                     self.ocr_panel.load_image(img);
+                    self.mobile_tab = MobileTab::Ocr;
                     self.state.ui_state.write().show_ocr = true;
                 }
                 Err(e) => self.toast_error(&format!("No se pudo abrir la imagen: {e}")),
@@ -910,6 +1053,36 @@ mod tests {
             ..Default::default()
         };
         let _ = ctx.run(input, |ctx| app.render(ctx));
+    }
+
+    #[test]
+    fn desktop_pages_fit_and_keep_single_navigation() {
+        let mut app = TraductorApp::from_settings(AppSettings::default(), vec![]);
+        let ctx = egui::Context::default();
+        for theme in [crate::settings::Theme::Light, crate::settings::Theme::Dark] {
+            app.state.settings.write().ui.theme = theme;
+            for size in [[1200.0, 800.0], [880.0, 560.0], [640.0, 480.0]] {
+                for tab in [MobileTab::Translate, MobileTab::Ocr, MobileTab::History] {
+                    app.mobile_tab = tab;
+                    // Repeated frame settles egui's scroll and panel geometry.
+                    for _ in 0..2 {
+                        test_frame(&mut app, &ctx, size, vec![]);
+                    }
+                    assert_eq!(app.mobile_tab, tab);
+                    let (content, viewport) = app.desktop_bounds.unwrap();
+                    assert!(
+                        content.x <= viewport.width() + 2.0,
+                        "{tab:?} at {size:?}: width {content:?} / {viewport:?}"
+                    );
+                    if size[0] == 1200.0 && tab == MobileTab::Translate {
+                        assert!(
+                            content.y <= viewport.height() + 2.0,
+                            "translation page overflow {content:?} / {viewport:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
