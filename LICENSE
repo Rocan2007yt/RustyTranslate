@@ -1,0 +1,13 @@
+RustyTranslate — licencia dual / dual license
+
+SPDX-License-Identifier: MIT OR Apache-2.0
+
+El código fuente original de RustyTranslate se distribuye bajo una de las
+siguientes licencias, a elección del destinatario:
+
+- MIT License: LICENSE-MIT
+- Apache License, Version 2.0: LICENSE-APACHE
+
+RustyTranslate's original source code is licensed under either of the above
+licenses, at your option. Third-party components, models and runtime retain
+their respective licenses and notices in assets/licenses/.

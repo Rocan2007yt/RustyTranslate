@@ -133,7 +133,12 @@ La validación incluye detección de bloqueos en el primer frame, OCR de imágen
 
 ## Licencia
 
-Licenciado bajo MIT OR Apache-2.0 a tu elección.
+El código fuente original de RustyTranslate se ofrece bajo **MIT OR Apache-2.0**, a tu elección:
+
+- [Licencia MIT](LICENSE-MIT)
+- [Licencia Apache 2.0](LICENSE-APACHE)
+
+Consulta [LICENSE](LICENSE) para la declaración de licencia dual. Los modelos, runtime y demás componentes de terceros conservan sus licencias y avisos respectivos; consulta [assets/licenses/MODELS.md](assets/licenses/MODELS.md).
 
 ## Agradecimientos
 
