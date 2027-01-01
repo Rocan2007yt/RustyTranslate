@@ -27,6 +27,14 @@ Ve a [Releases](https://github.com/Rocan2007yt/RustyTranslate/releases) y consul
 
 Formatos objetivo: Windows Setup.exe y ZIP portable; Linux DEB y AppImage x64; macOS DMG Intel y Apple Silicon; Android ARM64 APK. Los artefactos de validación de Actions son temporales y pueden tener firma de desarrollo; no son los releases oficiales.
 
+### Windows: inicio sin terminal
+
+La compilación de lanzamiento de Windows utiliza el subsistema gráfico; al abrir
+RustyTranslate se muestra únicamente su interfaz. Los diagnósticos de inicio se
+guardan localmente en la carpeta de caché de RustyTranslate, subcarpeta `logs`
+(archivos diarios, hasta siete). La compilación de depuración conserva su consola.
+Si no se puede escribir el registro, la aplicación puede seguir arrancando.
+
 ### Primer arranque
 
 1. OCR puede funcionar sin conexión porque los modelos de reconocimiento se incluyen en el instalador validado.
