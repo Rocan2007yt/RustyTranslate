@@ -272,73 +272,86 @@ impl OcrPanel {
     }
 
     pub fn show_mobile(&mut self, ui: &mut Ui, state: &AppState) {
+        use super::{desktop::Palette, mobile};
         self.poll_result(state);
-        ui.heading("OCR de imagen");
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Elegir imagen").clicked() {
-                #[cfg(target_os = "android")]
-                if let Err(e) = crate::android_bridge::pick_image(ui.ctx()) {
-                    self.report_image_error(e.to_string());
-                }
-                #[cfg(not(target_os = "android"))]
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter(
-                        "Imágenes",
-                        &["png", "jpg", "jpeg", "bmp", "tiff", "webp", "gif"],
-                    )
-                    .pick_file()
-                {
-                    match crate::utils::image::load_image(path) {
-                        Ok(img) => self.load_image(img),
-                        Err(e) => self.report_image_error(e.to_string()),
+        let palette = Palette::new(ui.visuals().dark_mode);
+        let short = ui.available_height() < 320.0;
+        mobile::fixed(ui, if short { 80.0 } else { 96.0 }, |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.horizontal(|ui| {
+                ui.label(mobile::title("OCR de imagen"));
+                let status = if self.active.is_some() {
+                    ui.spinner();
+                    if self.result.is_some() {
+                        "Traduciendo…"
+                    } else {
+                        "Reconociendo…"
+                    }
+                } else if self.error.is_some() {
+                    "Error"
+                } else if self.result.is_some() {
+                    "Texto reconocido"
+                } else if self.image.is_some() {
+                    "Imagen lista"
+                } else {
+                    "Sin imagen"
+                };
+                let color = if self.error.is_some() {
+                    ui.visuals().error_fg_color
+                } else {
+                    palette.muted
+                };
+                ui.label(RichText::new(status).size(12.0).color(color));
+            });
+            ui.horizontal(|ui| {
+                if ui.add(mobile::action("Elegir imagen")).clicked() {
+                    #[cfg(target_os = "android")]
+                    if let Err(e) = crate::android_bridge::pick_image(ui.ctx()) {
+                        self.report_image_error(e.to_string());
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter(
+                            "Imágenes",
+                            &["png", "jpg", "jpeg", "bmp", "tiff", "webp", "gif"],
+                        )
+                        .pick_file()
+                    {
+                        match crate::utils::image::load_image(path) {
+                            Ok(img) => self.load_image(img),
+                            Err(e) => self.report_image_error(e.to_string()),
+                        }
                     }
                 }
-            }
-            let process = ui.add_enabled(
-                self.image.is_some() && self.active.is_none(),
-                egui::Button::new("Procesar"),
-            );
-            #[cfg(test)]
-            {
-                self.process_rect = Some(process.rect);
-            }
-            if process.clicked() {
-                self.start_job(ui.ctx(), state);
-            }
-            if ui
-                .add_enabled(self.image.is_some(), egui::Button::new("Limpiar"))
-                .clicked()
-            {
-                self.clear();
-            }
-        });
-        // Keep the result, status, and copy controls above the navigation.
-        // horizontal_centered consumes the *whole* remaining height in egui;
-        // allocate a strictly bounded image rect instead.
-        if self.active.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(if self.result.is_some() {
-                    "Traduciendo…"
-                } else {
-                    "Reconociendo imagen…"
-                });
+                let process = ui.add_enabled(
+                    self.image.is_some() && self.active.is_none(),
+                    mobile::primary("Procesar", &palette),
+                );
+                #[cfg(test)]
+                {
+                    self.process_rect = Some(process.rect);
+                }
+                if process.clicked() {
+                    self.start_job(ui.ctx(), state);
+                }
+                if ui
+                    .add_enabled(self.image.is_some(), mobile::action("Limpiar"))
+                    .clicked()
+                {
+                    self.clear();
+                }
             });
+        });
+        if self.active.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
-        } else if self.error.is_some() {
-            ui.colored_label(ui.visuals().error_fg_color, "No se pudo procesar");
-        } else if self.result.is_some() {
-            ui.label("Texto reconocido");
-        } else if self.image.is_some() {
-            ui.label("Imagen seleccionada · pulsa Procesar");
-        } else {
-            ui.label("Selecciona una imagen");
         }
+        // Reserve the entire image without cropping; bounded height leaves the
+        // text results visible on short portrait screens and in landscape.
         if let Some(img) = &self.image {
-            let available = ui.available_height();
-            let height = (available * 0.30).clamp(0.0, 130.0);
-            if height >= 24.0 {
+            let height =
+                (ui.available_height() * if short { 0.24 } else { 0.30 }).clamp(0.0, 128.0);
+            if height >= 40.0 {
                 if self.texture.is_none() {
                     let preview = thumbnail(img, 800);
                     self.texture = Some(ui.ctx().load_texture(
@@ -352,70 +365,79 @@ impl OcrPanel {
                 }
                 if let Some(texture) = &self.texture {
                     let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), height),
+                        Vec2::new(ui.available_width(), height),
                         egui::Sense::hover(),
                     );
-                    let scale = (rect.width() / img.width() as f32)
-                        .min(rect.height() / img.height() as f32);
-                    let size = egui::vec2(img.width() as f32, img.height() as f32) * scale;
+                    mobile::paint_card(ui, rect, &palette, false);
+                    let inner = rect.shrink(8.0);
+                    let scale = (inner.width() / img.width() as f32)
+                        .min(inner.height() / img.height() as f32);
+                    let size = Vec2::new(img.width() as f32, img.height() as f32) * scale;
                     ui.painter().image(
                         texture.id(),
-                        egui::Rect::from_center_size(rect.center(), size),
+                        egui::Rect::from_center_size(inner.center(), size),
                         egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                         egui::Color32::WHITE,
                     );
                 }
             }
         }
-        ui.separator();
-        if let Some(result) = &self.result {
-            ui.horizontal(|ui| {
-                if ui.button("Copiar OCR").clicked() {
-                    copy_text(ui.ctx(), result.ocr.text.clone());
-                }
-                if let Some(Ok(record)) = &result.translation {
-                    if ui.button("Copiar traducción").clicked() {
-                        copy_text(ui.ctx(), record.translated_text.clone());
+        let height = ui.available_height().max(0.0);
+        mobile::fixed(ui, height, |ui| {
+            if let Some(result) = &self.result {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.horizontal(|ui| {
+                    if ui.add(mobile::action("Copiar OCR")).clicked() {
+                        copy_text(ui.ctx(), result.ocr.text.clone());
                     }
-                }
-            });
-        }
-        let results = egui::ScrollArea::vertical()
-            .id_salt("mobile-ocr-results")
-            .max_height(ui.available_height().max(0.0))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if let Some(result) = &self.result {
-                    ui.strong("Texto reconocido");
-                    ui.label(&result.ocr.text);
-                    match &result.translation {
-                        Some(Ok(record)) => {
-                            ui.separator();
-                            ui.strong("Traducción");
-                            ui.label(&record.translated_text);
-                        }
-                        Some(Err(error)) => {
-                            ui.small(format!("OCR completado. Sin traducción: {error}"));
-                        }
-                        None => {
-                            ui.small("Traduciendo texto reconocido…");
+                    if let Some(Ok(record)) = &result.translation {
+                        if ui.add(mobile::action("Copiar traducción")).clicked() {
+                            copy_text(ui.ctx(), record.translated_text.clone());
                         }
                     }
-                } else if self.active.is_some() {
-                    ui.label("El texto aparecerá aquí al terminar el reconocimiento.");
-                } else if self.error.is_none() {
-                    ui.label("El texto reconocido aparecerá aquí.");
-                }
-                if let Some(error) = &self.error {
-                    ui.colored_label(ui.visuals().error_fg_color, error);
-                }
-            });
-        #[cfg(test)]
-        {
-            self.results_rect = Some(results.inner_rect);
-        }
-        #[cfg(not(test))]
-        let _ = results;
+                });
+            }
+            let results = egui::ScrollArea::vertical()
+                .id_salt("mobile-ocr-results")
+                .min_scrolled_height(0.0)
+                .max_height(ui.available_height().max(0.0))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if let Some(result) = &self.result {
+                        ui.label(mobile::title("Texto reconocido"));
+                        ui.add(egui::Label::new(&result.ocr.text).wrap());
+                        match &result.translation {
+                            Some(Ok(record)) => {
+                                ui.separator();
+                                ui.label(mobile::title("Traducción"));
+                                ui.add(egui::Label::new(&record.translated_text).wrap());
+                            }
+                            Some(Err(error)) => {
+                                ui.small(format!("OCR completado. Sin traducción: {error}"));
+                            }
+                            None => {
+                                ui.small("Traduciendo texto reconocido…");
+                            }
+                        }
+                    } else if self.active.is_some() {
+                        ui.label("El texto aparecerá aquí al terminar el reconocimiento.");
+                    } else if self.error.is_none() {
+                        ui.label(
+                            RichText::new("El texto reconocido aparecerá aquí.")
+                                .color(palette.muted),
+                        );
+                    }
+                    if let Some(error) = &self.error {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    }
+                });
+            #[cfg(test)]
+            {
+                self.results_rect = Some(results.inner_rect);
+            }
+            #[cfg(not(test))]
+            let _ = results;
+        });
     }
 
     #[cfg(test)]

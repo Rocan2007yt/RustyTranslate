@@ -414,19 +414,7 @@ impl TraductorApp {
         }
 
         let palette = crate::ui::desktop::Palette::new(ctx.style().visuals.dark_mode);
-        if self.desktop_logo.is_none() {
-            if let Ok(logo) = image::load_from_memory(include_bytes!("../assets/icons/icon.png")) {
-                let logo = logo.thumbnail(96, 96).to_rgba8();
-                self.desktop_logo = Some(ctx.load_texture(
-                    "rustytranslate-original-logo",
-                    egui::ColorImage::from_rgba_unmultiplied(
-                        [logo.width() as usize, logo.height() as usize],
-                        logo.as_raw(),
-                    ),
-                    egui::TextureOptions::LINEAR,
-                ));
-            }
-        }
+        self.ensure_original_logo(ctx);
         // Menú superior
         egui::TopBottomPanel::top("menu_bar")
             .frame(
@@ -791,21 +779,54 @@ impl TraductorApp {
         self.state.ui_state.write().show_translator = true;
     }
 
+    fn ensure_original_logo(&mut self, ctx: &Context) {
+        if self.desktop_logo.is_none() {
+            if let Ok(logo) = image::load_from_memory(include_bytes!("../assets/icons/icon.png")) {
+                let logo = logo.thumbnail(96, 96).to_rgba8();
+                self.desktop_logo = Some(ctx.load_texture(
+                    "rustytranslate-original-logo",
+                    egui::ColorImage::from_rgba_unmultiplied(
+                        [logo.width() as usize, logo.height() as usize],
+                        logo.as_raw(),
+                    ),
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+        }
+    }
+
     fn render_mobile(&mut self, ctx: &Context) {
+        use crate::ui::{desktop::Palette, mobile};
+        self.ensure_original_logo(ctx);
         self.models_panel.poll();
-        let small = ctx.screen_rect().height() < 420.0;
+        let palette = Palette::new(ctx.style().visuals.dark_mode);
+        let short = ctx.screen_rect().height() < 440.0;
         egui::TopBottomPanel::top("mobile_header")
-            .exact_height(if small { 30.0 } else { 38.0 })
+            .exact_height(if short { 40.0 } else { 48.0 })
+            .frame(mobile::shell(&palette))
             .show(ctx, |ui| {
+                mobile::style(&palette, ui);
                 ui.horizontal(|ui| {
-                    ui.strong("RustyTranslate");
+                    if let Some(logo) = &self.desktop_logo {
+                        let size = if short { 24.0 } else { 32.0 };
+                        ui.add(egui::Image::new(logo).fit_to_exact_size(egui::vec2(size, size)));
+                    }
+                    ui.label(
+                        egui::RichText::new("RustyTranslate")
+                            .size(if short { 15.0 } else { 18.0 })
+                            .strong()
+                            .color(palette.text),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .button(if self.mobile_tab == MobileTab::Models {
-                                "Volver"
-                            } else {
-                                "Modelos"
-                            })
+                            .add(
+                                mobile::action(if self.mobile_tab == MobileTab::Models {
+                                    "Volver"
+                                } else {
+                                    "Modelos"
+                                })
+                                .min_size(egui::vec2(64.0, 32.0)),
+                            )
                             .clicked()
                         {
                             if self.mobile_tab == MobileTab::Models {
@@ -819,8 +840,11 @@ impl TraductorApp {
                 });
             });
         egui::TopBottomPanel::bottom("mobile_navigation")
-            .exact_height(if small { 34.0 } else { 44.0 })
+            .exact_height(if short { 40.0 } else { 48.0 })
+            .frame(mobile::shell(&palette))
             .show(ctx, |ui| {
+                mobile::style(&palette, ui);
+                ui.spacing_mut().item_spacing.x = 4.0;
                 ui.columns(4, |cols| {
                     for (col, (tab, label)) in cols.iter_mut().zip([
                         (MobileTab::Translate, "Traducir"),
@@ -828,46 +852,76 @@ impl TraductorApp {
                         (MobileTab::History, "Historial"),
                         (MobileTab::Settings, "Ajustes"),
                     ]) {
-                        if col
-                            .add_sized(
-                                [col.available_width(), if small { 27.0 } else { 34.0 }],
-                                egui::Button::new(label).selected(self.mobile_tab == tab),
-                            )
-                            .clicked()
-                        {
+                        let selected = self.mobile_tab == tab;
+                        // Compact navigation labels remain within a 320-point phone even
+                        // when the user has selected the largest body font.
+                        let anim = ctx.animate_bool_with_time(
+                            egui::Id::new(("mobile_nav_selection", label)),
+                            selected,
+                            ctx.style().animation_time,
+                        );
+                        let button = mobile::action(label)
+                            .selected(selected)
+                            .fill(palette.inset.lerp_to_gamma(palette.selected, anim))
+                            .stroke(egui::Stroke::new(
+                                1.0,
+                                palette.border.lerp_to_gamma(palette.accent, anim),
+                            ));
+                        let response = col.add_sized(
+                            [col.available_width(), if short { 32.0 } else { 40.0 }],
+                            button,
+                        );
+                        if response.clicked() {
                             self.mobile_tab = tab;
+                        }
+                        if anim > 0.0 {
+                            let y = response.rect.bottom() - 3.0;
+                            let x = response.rect.center().x;
+                            let radius = 8.0 * anim;
+                            col.painter().line_segment(
+                                [egui::pos2(x - radius, y), egui::pos2(x + radius, y)],
+                                egui::Stroke::new(2.0_f32, palette.accent.gamma_multiply(anim)),
+                            );
                         }
                     }
                 });
             });
-        egui::CentralPanel::default().show(ctx, |ui| {
-            // No page-level ScrollArea. Each screen reserves space for its
-            // controls and scrolls only text results / record lists.
-            match self.mobile_tab {
-                MobileTab::Translate => {
-                    if self.translator_panel.show_mobile(ui, &self.state) {
-                        self.models_panel.select_for_current(&self.state);
-                        self.mobile_tab = MobileTab::Models;
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::none()
+                    .fill(palette.background)
+                    .inner_margin(egui::Margin::same(8.0)),
+            )
+            .show(ctx, |ui| {
+                mobile::style(&palette, ui);
+                palette.ambient(ui);
+                // No page-level ScrollArea. Each screen reserves space for its
+                // controls and scrolls only text results / record lists.
+                match self.mobile_tab {
+                    MobileTab::Translate => {
+                        if self.translator_panel.show_mobile(ui, &self.state) {
+                            self.models_panel.select_for_current(&self.state);
+                            self.mobile_tab = MobileTab::Models;
+                        }
                     }
-                }
-                MobileTab::Ocr => self.ocr_panel.show_mobile(ui, &self.state),
-                MobileTab::History => self.history_panel.show_mobile(ui, &self.state),
-                MobileTab::Settings => {
-                    if self.settings_panel.show_mobile(ui, &self.state) {
-                        self.models_panel.select_for_current(&self.state);
-                        self.mobile_tab = MobileTab::Models;
+                    MobileTab::Ocr => self.ocr_panel.show_mobile(ui, &self.state),
+                    MobileTab::History => self.history_panel.show_mobile(ui, &self.state),
+                    MobileTab::Settings => {
+                        if self.settings_panel.show_mobile(ui, &self.state) {
+                            self.models_panel.select_for_current(&self.state);
+                            self.mobile_tab = MobileTab::Models;
+                        }
                     }
+                    MobileTab::Models => self.models_panel.show_mobile(ui, &self.state),
                 }
-                MobileTab::Models => self.models_panel.show_mobile(ui, &self.state),
-            }
-            if self.models_panel.take_installed() {
-                self.translator_panel.retry();
-            }
-            #[cfg(test)]
-            {
-                self.mobile_bounds = Some((ui.min_rect(), ui.max_rect()));
-            }
-        });
+                if self.models_panel.take_installed() {
+                    self.translator_panel.retry();
+                }
+                #[cfg(test)]
+                {
+                    self.mobile_bounds = Some((ui.min_rect(), ui.max_rect()));
+                }
+            });
     }
 
     fn flush_ui_state(&mut self, ctx: &Context) {
@@ -1158,6 +1212,141 @@ mod tests {
                     content.x <= viewport.width() + 2.0,
                     "Model error width overflow: {content:?} / {viewport:?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn mobile_liquid_glass_panels_keep_visible_controls_in_all_themes() {
+        let mut app = TraductorApp::from_settings(AppSettings::default(), vec![]);
+        let ctx = egui::Context::default();
+        fn visible(shape: &egui::Shape, clip: egui::Rect, phrase: &str) -> bool {
+            match shape {
+                egui::Shape::Text(text) => {
+                    let r = shape.visual_bounding_rect();
+                    text.galley.text().contains(phrase) && clip.expand(1.5).contains_rect(r)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().any(|s| visible(s, clip, phrase)),
+                _ => false,
+            }
+        }
+        let sizes = [
+            [320.0, 560.0],
+            [360.0, 640.0],
+            [393.0, 780.0],
+            [360.0, 420.0],
+            [640.0, 360.0],
+        ];
+        for theme in [crate::settings::Theme::Light, crate::settings::Theme::Dark] {
+            app.state.settings.write().ui.theme = theme;
+            for font in [12.0, 16.0] {
+                app.state.settings.write().ui.font_size = font;
+                for size in sizes {
+                    let screen =
+                        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0], size[1]));
+                    for (tab, labels) in [
+                        (
+                            MobileTab::Translate,
+                            &["Original", "Escribir", "Traducción", "Copiar"][..],
+                        ),
+                        (
+                            MobileTab::Ocr,
+                            &["OCR de imagen", "Elegir imagen", "Procesar", "Limpiar"][..],
+                        ),
+                        (MobileTab::History, &["registros", "Limpiar"][..]),
+                        (MobileTab::Settings, &["Interfaz", "OCR", "Traductor"][..]),
+                        (
+                            MobileTab::Models,
+                            &["Catálogo de idiomas", "Descargar modelo"][..],
+                        ),
+                    ] {
+                        app.mobile_tab = tab;
+                        app.models_panel.set_test_desktop_status(None, None);
+                        app.ocr_panel.load_image(image::RgbaImage::from_pixel(
+                            120,
+                            400,
+                            image::Rgba([255, 255, 255, 255]),
+                        ));
+                        let render = |app: &mut TraductorApp| {
+                            ctx.run(
+                                egui::RawInput {
+                                    screen_rect: Some(screen),
+                                    ..Default::default()
+                                },
+                                |ctx| {
+                                    ctx.set_theme(match theme {
+                                        crate::settings::Theme::Light => {
+                                            egui::ThemePreference::Light
+                                        }
+                                        _ => egui::ThemePreference::Dark,
+                                    });
+                                    ctx.style_mut(|style| {
+                                        for text_style in
+                                            [egui::TextStyle::Body, egui::TextStyle::Button]
+                                        {
+                                            if let Some(f) = style.text_styles.get_mut(&text_style)
+                                            {
+                                                f.size = font;
+                                            }
+                                        }
+                                    });
+                                    app.render_mobile(ctx);
+                                },
+                            )
+                        };
+                        let _ = render(&mut app);
+                        let frame = render(&mut app);
+                        let (used, available) = app.mobile_bounds.unwrap();
+                        assert!(
+                            used.max.y <= available.max.y + 2.0
+                                && used.max.x <= available.max.x + 2.0,
+                            "{tab:?} {size:?} {theme:?} {font}: {used:?} / {available:?}"
+                        );
+                        for label in ["RustyTranslate", "Traducir", "OCR", "Historial", "Ajustes"]
+                            .iter()
+                            .chain(labels.iter())
+                        {
+                            assert!(frame.shapes.iter().any(|s|visible(&s.shape,s.clip_rect,*label)),"{tab:?} {size:?} {theme:?} {font}: label {label:?} not completely painted");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mobile_preferences_and_model_states_remain_usable() {
+        let mut app = TraductorApp::from_settings(AppSettings::default(), vec![]);
+        let ctx = egui::Context::default();
+        for size in [[320.0, 560.0], [393.0, 780.0], [640.0, 360.0]] {
+            let frame = |app: &mut TraductorApp| {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(size[0], size[1]),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| app.render_mobile(ctx),
+                )
+            };
+            app.mobile_tab = MobileTab::Settings;
+            for page in 0..3 {
+                app.settings_panel.set_test_mobile_page(page);
+                let _ = frame(&mut app);
+                let (used, available) = app.mobile_bounds.unwrap();
+                assert!(
+                    available.expand(2.0).contains_rect(used),
+                    "settings page {page} {size:?} overflow {used:?}"
+                );
+            }
+            app.mobile_tab = MobileTab::Models;
+            for (progress,error) in [(Some(0.42),None),(None,Some("No se pudo instalar: modelo no disponible. Revisa la conexión y vuelve a intentarlo.".into()))]{
+                app.models_panel.set_test_desktop_status(progress,error);
+                let _=frame(&mut app);
+                let (used,available)=app.mobile_bounds.unwrap();
+                assert!(available.expand(2.0).contains_rect(used),"models {size:?} overflow {used:?}");
             }
         }
     }

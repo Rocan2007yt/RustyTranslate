@@ -36,11 +36,11 @@ android {
         validation {
             initWith release
             debuggable false
-            applicationIdSuffix '.validation.ui20270102'
-            versionNameSuffix '-pruebas-ui'
+            applicationIdSuffix '.validation.mobileui20270102'
+            versionNameSuffix '-pruebas-liquid-glass'
             signingConfig signingConfigs.debug
             matchingFallbacks = ['release']
-            resValue 'string', 'app_name', 'RustyTranslate Pruebas UI'
+            resValue 'string', 'app_name', 'RustyTranslate Liquid Glass'
         }
     }
 

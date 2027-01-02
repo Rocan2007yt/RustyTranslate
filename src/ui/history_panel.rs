@@ -22,108 +22,138 @@ impl HistoryPanel {
     }
 
     pub fn show_mobile(&mut self, ui: &mut Ui, state: &AppState) {
-        ui.horizontal(|ui| {
-            ui.heading("Historial");
-            ui.small(format!("{} registros", state.history.read().len()));
-        });
-        ui.horizontal(|ui| {
-            if ui.button("Limpiar").clicked() {
-                self.clear_confirmation = true;
-            }
-            if self.selected.is_some() && ui.button("Volver").clicked() {
-                self.selected = None;
-            }
-            #[cfg(target_os = "android")]
-            if ui.button("Buscar").clicked() {
-                if let Err(e) =
-                    crate::android_bridge::edit_history_filter(ui.ctx(), self.filter_text.clone())
-                {
-                    self.status = Some(e.to_string());
-                }
-            }
-        });
-        #[cfg(not(target_os = "android"))]
-        ui.text_edit_singleline(&mut self.filter_text);
-        if !self.filter_text.is_empty() && ui.button("Quitar filtro").clicked() {
-            self.filter_text.clear();
-        }
-        if self.clear_confirmation {
-            ui.label("¿Eliminar el historial?");
-            ui.horizontal(|ui| {
-                if ui.button("Confirmar").clicked() {
-                    state.history.write().clear();
-                    state.ui_state.write().history_changed = true;
-                    self.selected = None;
-                    self.clear_confirmation = false;
-                }
-                if ui.button("Cancelar").clicked() {
-                    self.clear_confirmation = false;
-                }
-            });
-        }
-        if let Some(status) = &self.status {
-            ui.small(status);
-        }
-        let filter = self.filter_text.to_lowercase();
-        let records: Vec<_> = state
-            .history
-            .read()
-            .iter()
-            .filter(|r| {
-                r.source_text.to_lowercase().contains(&filter)
-                    || r.translated_text.to_lowercase().contains(&filter)
-            })
-            .cloned()
-            .collect();
-        if let Some(record) = records.iter().find(|r| Some(r.id) == self.selected) {
-            if ui.button("Copiar traducción").clicked() {
-                #[cfg(target_os = "android")]
-                if let Err(e) =
-                    crate::android_bridge::copy_clipboard(ui.ctx(), record.translated_text.clone())
-                {
-                    self.status = Some(e.to_string());
-                }
-                #[cfg(not(target_os = "android"))]
-                ui.ctx().copy_text(record.translated_text.clone());
-            }
-            egui::ScrollArea::vertical()
-                .id_salt("mobile_history_detail")
-                .max_height(ui.available_height().max(20.0))
-                .show(ui, |ui| {
-                    ui.strong("Original");
-                    ui.label(&record.source_text);
-                    ui.separator();
-                    ui.strong("Traducción");
-                    ui.label(&record.translated_text);
+        use super::{desktop::Palette, mobile};
+        let palette = Palette::new(ui.visuals().dark_mode);
+        let short = ui.available_height() < 300.0;
+        mobile::fixed(
+            ui,
+            if cfg!(target_os = "android") || short {
+                96.0
+            } else {
+                136.0
+            },
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Historial")
+                            .size(18.0)
+                            .strong()
+                            .color(palette.text),
+                    );
+                    ui.label(
+                        RichText::new(format!("{} registros", state.history.read().len()))
+                            .size(12.0)
+                            .color(palette.muted),
+                    );
                 });
-        } else {
-            self.selected = None;
-            egui::ScrollArea::vertical()
-                .id_salt("mobile_history_list")
-                .max_height(ui.available_height().max(20.0))
-                .show(ui, |ui| {
-                    for record in &records {
-                        if ui
-                            .selectable_label(
-                                false,
-                                format!(
-                                    "{} → {} · {}",
-                                    record.source_lang.code(),
-                                    record.target_lang.code(),
-                                    preview(&record.source_text)
-                                ),
-                            )
-                            .clicked()
-                        {
-                            self.selected = Some(record.id);
+                ui.horizontal(|ui| {
+                    if ui.add(mobile::action("Limpiar")).clicked() {
+                        self.clear_confirmation = true;
+                    }
+                    if self.selected.is_some() && ui.add(mobile::action("Volver")).clicked() {
+                        self.selected = None;
+                    }
+                    #[cfg(target_os = "android")]
+                    if ui.add(mobile::primary("Buscar", &palette)).clicked() {
+                        if let Err(e) = crate::android_bridge::edit_history_filter(
+                            ui.ctx(),
+                            self.filter_text.clone(),
+                        ) {
+                            self.status = Some(e.to_string());
                         }
-                        ui.separator();
                     }
-                    if records.is_empty() {
-                        ui.weak("No hay traducciones guardadas.");
+                    #[cfg(not(target_os = "android"))]
+                    if short {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.filter_text)
+                                .hint_text("Buscar…")
+                                .desired_width(ui.available_width().max(48.0)),
+                        );
                     }
                 });
-        }
+                #[cfg(not(target_os = "android"))]
+                if !short {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.filter_text)
+                            .hint_text("Buscar…")
+                            .desired_width(f32::INFINITY),
+                    );
+                }
+            },
+        );
+        mobile::list(ui, "mobile_history_records", |ui| {
+            if !self.filter_text.is_empty() && ui.add(mobile::action("Quitar filtro")).clicked() {
+                self.filter_text.clear();
+            }
+            if self.clear_confirmation {
+                ui.label("¿Eliminar el historial?");
+                ui.horizontal(|ui| {
+                    if ui.add(mobile::primary("Confirmar", &palette)).clicked() {
+                        state.history.write().clear();
+                        state.ui_state.write().history_changed = true;
+                        self.selected = None;
+                        self.clear_confirmation = false;
+                    }
+                    if ui.add(mobile::action("Cancelar")).clicked() {
+                        self.clear_confirmation = false;
+                    }
+                });
+                ui.separator();
+            }
+            if let Some(status) = &self.status {
+                ui.small(status);
+            }
+            let filter = self.filter_text.to_lowercase();
+            let records: Vec<_> = state
+                .history
+                .read()
+                .iter()
+                .filter(|r| {
+                    r.source_text.to_lowercase().contains(&filter)
+                        || r.translated_text.to_lowercase().contains(&filter)
+                })
+                .cloned()
+                .collect();
+            if let Some(record) = records.iter().find(|r| Some(r.id) == self.selected) {
+                if ui.add(mobile::action("Copiar traducción")).clicked() {
+                    #[cfg(target_os = "android")]
+                    if let Err(e) = crate::android_bridge::copy_clipboard(
+                        ui.ctx(),
+                        record.translated_text.clone(),
+                    ) {
+                        self.status = Some(e.to_string());
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    ui.ctx().copy_text(record.translated_text.clone());
+                }
+                ui.label(mobile::title("Original"));
+                ui.add(egui::Label::new(&record.source_text).wrap());
+                ui.separator();
+                ui.label(mobile::title("Traducción"));
+                ui.add(egui::Label::new(&record.translated_text).wrap());
+            } else {
+                self.selected = None;
+                for record in &records {
+                    let text = format!(
+                        "{} a {} · {}",
+                        record.source_lang.code(),
+                        record.target_lang.code(),
+                        preview(&record.source_text)
+                    );
+                    let button = egui::Button::new(text)
+                        .wrap()
+                        .min_size(egui::vec2(ui.available_width(), 40.0))
+                        .rounding(8.0);
+                    if ui.add(button).clicked() {
+                        self.selected = Some(record.id);
+                    }
+                }
+                if records.is_empty() {
+                    ui.label(RichText::new("No hay traducciones guardadas.").color(palette.muted));
+                }
+            }
+        });
     }
 
     pub fn set_mobile_filter(&mut self, filter: String) {

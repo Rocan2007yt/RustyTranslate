@@ -3,6 +3,7 @@
 pub mod components;
 pub(crate) mod desktop;
 pub mod history_panel;
+pub(crate) mod mobile;
 pub mod mobile_input;
 pub mod models_panel;
 pub mod ocr_panel;

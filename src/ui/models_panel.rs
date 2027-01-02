@@ -78,66 +78,96 @@ impl ModelsPanel {
     }
 
     pub fn show_mobile(&mut self, ui: &mut Ui, state: &AppState) {
+        use super::{desktop::Palette, mobile};
         self.poll();
-        ui.heading("Modelos offline");
-        ui.label("Descarga el idioma una vez. Después, traduce sin internet.");
-        ui.add_space(6.0);
+        let palette = Palette::new(ui.visuals().dark_mode);
         let specs = catalog();
-        if specs.is_empty() {
-            ui.label("No hay modelos disponibles");
-            return;
-        }
-        self.selected = self.selected.min(specs.len() - 1);
-        let title = |spec: &ModelSpec| {
-            let (a, b) = spec.pair.split_once('-').unwrap_or(("", ""));
-            format!(
-                "{} → {}",
-                Language::from_code(a).name(),
-                Language::from_code(b).name()
-            )
-        };
-        egui::ComboBox::from_id_salt("mobile_model_pair")
-            .width((ui.available_width() - 12.0).max(100.0))
-            .selected_text(title(&specs[self.selected]))
-            .show_ui(ui, |ui| {
-                for (idx, spec) in specs.iter().enumerate() {
-                    ui.selectable_value(&mut self.selected, idx, title(spec));
-                }
-            });
-        let spec = &specs[self.selected];
-        let (a, b) = spec.pair.split_once('-').unwrap_or(("", ""));
-        let installed = state
-            .model_manager
-            .opus_pair_path(Language::from_code(a), Language::from_code(b))
-            .is_some();
-        ui.label(format!(
-            "{:.0} MB · Verificación SHA-256",
-            spec.size() as f64 / 1e6
-        ));
-        if installed {
-            ui.colored_label(
-                egui::Color32::LIGHT_GREEN,
-                "Instalado · Listo para traducir",
+        let installed_pairs = state.model_manager.opus_pairs();
+        let installed_count = specs
+            .iter()
+            .filter(|spec| {
+                installed_pairs
+                    .iter()
+                    .any(|(from, to)| spec.pair == format!("{}-{}", from.code(), to.code()))
+            })
+            .count();
+        mobile::fixed(ui, 56.0, |ui| {
+            ui.label(
+                egui::RichText::new("Modelos offline")
+                    .size(18.0)
+                    .strong()
+                    .color(palette.text),
             );
-        } else if ui
-            .add_enabled(
-                self.active.is_none(),
-                egui::Button::new("Descargar modelo")
-                    .min_size(egui::vec2(ui.available_width(), 40.0)),
-            )
-            .clicked()
-        {
-            self.start(ui.ctx(), state, spec.clone());
-        }
-        if let Some((pair, _)) = &self.active {
-            ui.label(format!("Descargando {pair}…"));
-            ui.add(egui::ProgressBar::new(self.progress).show_percentage());
-        }
-        if let Some(result) = &self.result {
-            ui.label(result);
-        }
-        ui.separator();
-        ui.small("Si no existe un modelo directo, instala los dos pares vía inglés.");
+            ui.label(
+                egui::RichText::new(format!("{} de {} instalados", installed_count, specs.len()))
+                    .size(12.0)
+                    .color(palette.muted),
+            );
+        });
+        mobile::list(ui, "mobile_models_content", |ui| {
+            if let Some((pair, _)) = &self.active {
+                ui.label(format!("Descargando {pair}…"));
+                ui.add(
+                    egui::ProgressBar::new(self.progress.clamp(0.0, 1.0))
+                        .fill(palette.accent)
+                        .show_percentage(),
+                );
+            }
+            if let Some(result) = &self.result {
+                let color = if self.result_is_error {
+                    ui.visuals().error_fg_color
+                } else {
+                    palette.text
+                };
+                ui.label(egui::RichText::new(result).color(color));
+            }
+            if self.active.is_some() || self.result.is_some() {
+                ui.separator();
+            }
+            ui.label(mobile::title("Catálogo de idiomas"));
+            ui.label(
+                egui::RichText::new("Descarga el modelo una vez. Después traduce sin internet.")
+                    .size(12.0)
+                    .color(palette.muted),
+            );
+            if specs.is_empty() {
+                ui.label("No hay modelos disponibles");
+                return;
+            }
+            self.selected = self.selected.min(specs.len() - 1);
+            egui::ComboBox::from_id_salt("mobile_model_pair")
+                .width((ui.available_width() - 12.0).max(100.0))
+                .selected_text(model_title(&specs[self.selected]))
+                .show_ui(ui, |ui| {
+                    for (idx, spec) in specs.iter().enumerate() {
+                        ui.selectable_value(&mut self.selected, idx, model_title(spec));
+                    }
+                });
+            let spec = &specs[self.selected];
+            let (a, b) = spec.pair.split_once('-').unwrap_or(("", ""));
+            let installed = state
+                .model_manager
+                .opus_pair_path(Language::from_code(a), Language::from_code(b))
+                .is_some();
+            ui.label(format!(
+                "{:.0} MB · Verificación SHA-256",
+                spec.size() as f64 / 1e6
+            ));
+            if installed {
+                ui.colored_label(palette.accent, "Instalado · Listo para traducir");
+            } else if ui
+                .add_enabled(
+                    self.active.is_none(),
+                    mobile::primary("Descargar modelo", &palette)
+                        .min_size(egui::vec2(ui.available_width(), 40.0)),
+                )
+                .clicked()
+            {
+                self.start(ui.ctx(), state, spec.clone());
+            }
+            ui.separator();
+            ui.small("Si no existe un modelo directo, instala los dos pares vía inglés.");
+        });
     }
 
     pub(crate) fn show_desktop(

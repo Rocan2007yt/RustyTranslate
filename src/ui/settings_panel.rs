@@ -28,24 +28,40 @@ impl SettingsPanel {
     }
 
     pub fn show_mobile(&mut self, ui: &mut Ui, state: &AppState) -> bool {
-        ui.heading("Ajustes");
-        ui.horizontal(|ui| {
-            for (idx, label) in ["Interfaz", "OCR", "Traductor"].into_iter().enumerate() {
-                if ui
-                    .selectable_label(self.mobile_page == idx, label)
-                    .clicked()
-                {
-                    self.mobile_page = idx;
+        use super::{desktop::Palette, mobile};
+        let palette = Palette::new(ui.visuals().dark_mode);
+        mobile::fixed(ui, 80.0, |ui| {
+            ui.label(
+                egui::RichText::new("Ajustes")
+                    .size(18.0)
+                    .strong()
+                    .color(palette.text),
+            );
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.horizontal(|ui| {
+                for (idx, label) in ["Interfaz", "OCR", "Traductor"].into_iter().enumerate() {
+                    if ui
+                        .add(mobile::action(label).selected(self.mobile_page == idx))
+                        .clicked()
+                    {
+                        self.mobile_page = idx;
+                    }
                 }
-            }
+            });
         });
-        ui.separator();
         let mut settings = state.settings.read().clone();
         let mut changed = false;
         let mut engines = false;
         let mut open_models = false;
-        match self.mobile_page {
+        mobile::list(ui, "mobile_settings_content", |ui| match self.mobile_page {
             0 => {
+                ui.label(mobile::title("Apariencia"));
+                ui.label(
+                    egui::RichText::new("Tema y preferencias")
+                        .size(12.0)
+                        .color(palette.muted),
+                );
+                ui.separator();
                 ui.label("Tema");
                 egui::ComboBox::from_id_salt("mobile_theme")
                     .selected_text(match settings.ui.theme {
@@ -72,7 +88,13 @@ impl SettingsPanel {
                     .changed();
             }
             1 => {
-                ui.label("Reconocimiento OCR");
+                ui.label(mobile::title("Reconocimiento OCR"));
+                ui.label(
+                    egui::RichText::new("Motor local y umbrales")
+                        .size(12.0)
+                        .color(palette.muted),
+                );
+                ui.separator();
                 egui::ComboBox::from_id_salt("mobile_ocr_script")
                     .selected_text(if settings.ocr.language.as_deref() == Some("zh") {
                         "Chino"
@@ -106,6 +128,13 @@ impl SettingsPanel {
                 ui.small("Procesamiento local");
             }
             _ => {
+                ui.label(mobile::title("Traducción offline"));
+                ui.label(
+                    egui::RichText::new("Modelos y detección de idioma")
+                        .size(12.0)
+                        .color(palette.muted),
+                );
+                ui.separator();
                 engines |= ui
                     .checkbox(&mut settings.translation.cache_enabled, "Caché local")
                     .changed();
@@ -119,14 +148,17 @@ impl SettingsPanel {
                         settings.translation.source_lang = Language::Spanish;
                     }
                 }
-                if ui.button("Gestionar modelos offline").clicked() {
+                if ui
+                    .add(mobile::primary("Gestionar modelos offline", &palette))
+                    .clicked()
+                {
                     open_models = true;
                 }
                 ui.small(
                     "Los modelos se descargan una vez. Tus textos se traducen en el dispositivo.",
                 );
             }
-        }
+        });
         if changed || engines {
             *state.settings.write() = settings.clone();
             if engines {
@@ -429,6 +461,11 @@ impl SettingsPanel {
         self.desktop_baseline = None;
         self.desktop_notice = None;
         dirty
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_mobile_page(&mut self, page: usize) {
+        self.mobile_page = page.min(2);
     }
 
     #[cfg(test)]

@@ -469,9 +469,9 @@ jobs:
           test -s "$TEST_APK"
           "$TOOLS/apksigner" verify --verbose "$TEST_APK"
           "$TOOLS/aapt" dump badging "$TEST_APK" > pruebas-badging.txt
-          grep "package: name='com.rustytranslate.app.validation.ui20270102'" pruebas-badging.txt
-          grep "versionName='${VERSION}-pruebas-ui'" pruebas-badging.txt
-          grep "application-label:'RustyTranslate Pruebas UI'" pruebas-badging.txt
+          grep "package: name='com.rustytranslate.app.validation.mobileui20270102'" pruebas-badging.txt
+          grep "versionName='${VERSION}-pruebas-liquid-glass'" pruebas-badging.txt
+          grep "application-label:'RustyTranslate Liquid Glass'" pruebas-badging.txt
           grep "versionCode='$VERSION_CODE'" pruebas-badging.txt
           grep "native-code: 'arm64-v8a'" pruebas-badging.txt
           if grep -q "^application-debuggable" pruebas-badging.txt; then echo "Test APK is debuggable" >&2; exit 1; fi
@@ -490,7 +490,7 @@ jobs:
               print("Native Rust, ONNX Runtime and Java dex byte-identical across release-profile APKs")
           PY
           mkdir -p dist/android-pruebas
-          cp "$TEST_APK" "dist/android-pruebas/RustyTranslate-v${VERSION}-android-arm64-PRUEBAS-UI.apk"
+          cp "$TEST_APK" "dist/android-pruebas/RustyTranslate-v${VERSION}-android-arm64-PRUEBAS-LIQUID-GLASS.apk"
           echo 'Validation only: nondebuggable release-profile candidate with temporary certificate; native inference runtime bundled; physical device test required.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
         with:
