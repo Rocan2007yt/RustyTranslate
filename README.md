@@ -19,7 +19,7 @@ Traductor nativo offline con OCR integrado, construido en Rust con egui, Marian 
 - **Modelos verificados:** catálogo con revisiones fijas, tamaño y SHA-256 de cada archivo. No todos los idiomas tienen modelos en ambas direcciones; las traducciones pueden contener errores.
 - **Portapapeles y archivos:** escritura/pegado de texto, selección de imágenes; en escritorio también arrastrar/soltar y pegar imágenes.
 - **Historial local:** búsqueda, detalle y copia, exportación JSON/CSV en escritorio.
-- **Interfaz:** claro, oscuro y automático, editores adaptados a pantallas estrechas.
+- **Interfaz Liquid Glass:** cinco vistas coordinadas (Traducir, OCR, Historial, Ajustes y Modelos offline), con temas claro, oscuro y automático, icono original, animaciones suaves y diseño adaptado al escritorio y a Android. Consulta [las seis reglas de diseño](docs/desktop-liquid-glass.md).
 
 ## Instalación
 
@@ -27,12 +27,20 @@ Ve a [Releases](https://github.com/Rocan2007yt/RustyTranslate/releases) y consul
 
 Formatos objetivo: Windows Setup.exe y ZIP portable; Linux DEB y AppImage x64; macOS DMG Intel y Apple Silicon; Android ARM64 APK. Los artefactos de validación de Actions son temporales y pueden tener firma de desarrollo; no son los releases oficiales.
 
+### Windows: inicio sin terminal
+
+La compilación de lanzamiento de Windows utiliza el subsistema gráfico; al abrir
+RustyTranslate se muestra únicamente su interfaz. Los diagnósticos de inicio se
+guardan localmente en la carpeta de caché de RustyTranslate, subcarpeta `logs`
+(archivos diarios, hasta siete). La compilación de depuración conserva su consola.
+Si no se puede escribir el registro, la aplicación puede seguir arrancando.
+
 ### Primer arranque
 
 1. OCR puede funcionar sin conexión porque los modelos de reconocimiento se incluyen en el instalador validado.
-2. Para traducir, abre **Herramientas → Modelos offline**, selecciona el par (p. ej. Español → Inglés), revisa el tamaño y pulsa Descargar. No se descargan modelos automáticamente.
+2. Para traducir, abre **Modelos offline** (en móvil, botón **Modelos**), selecciona el par (p. ej. Español → Inglés), revisa el tamaño y pulsa Descargar. No se descargan modelos automáticamente.
 3. Una vez instalado, desconecta Internet: el traductor realiza inferencia local. Para otros pares instala el directo o ambos modelos vía inglés. Si no existen, verás un mensaje de modelo faltante.
-4. Selecciona la pestaña OCR para abrir una imagen. En Configuración puedes elegir reconocimiento latino o chino. El OCR latino no incluye el signo invertido ¡ en su alfabeto; no se garantiza una transcripción exacta de imágenes difíciles.
+4. Selecciona la pestaña OCR para abrir una imagen. En Ajustes puedes elegir reconocimiento latino o chino. El OCR latino no incluye el signo invertido ¡ en su alfabeto; no se garantiza una transcripción exacta de imágenes difíciles.
 
 ### Compilar desde fuente (Linux x64)
 

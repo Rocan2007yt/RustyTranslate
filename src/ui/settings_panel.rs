@@ -9,7 +9,10 @@ use egui::Ui;
 pub struct SettingsPanel {
     temp_settings: AppSettings,
     was_open: bool,
+    desktop_baseline: Option<serde_json::Value>,
     mobile_page: usize,
+    desktop_page: usize,
+    desktop_notice: Option<&'static str>,
 }
 
 impl SettingsPanel {
@@ -17,29 +20,48 @@ impl SettingsPanel {
         Self {
             temp_settings: AppSettings::default(),
             was_open: false,
+            desktop_baseline: None,
             mobile_page: 0,
+            desktop_page: 0,
+            desktop_notice: None,
         }
     }
 
     pub fn show_mobile(&mut self, ui: &mut Ui, state: &AppState) -> bool {
-        ui.heading("Ajustes");
-        ui.horizontal(|ui| {
-            for (idx, label) in ["Interfaz", "OCR", "Traductor"].into_iter().enumerate() {
-                if ui
-                    .selectable_label(self.mobile_page == idx, label)
-                    .clicked()
-                {
-                    self.mobile_page = idx;
+        use super::{desktop::Palette, mobile};
+        let palette = Palette::new(ui.visuals().dark_mode);
+        mobile::fixed(ui, 80.0, |ui| {
+            ui.label(
+                egui::RichText::new("Ajustes")
+                    .size(18.0)
+                    .strong()
+                    .color(palette.text),
+            );
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.horizontal(|ui| {
+                for (idx, label) in ["Interfaz", "OCR", "Traductor"].into_iter().enumerate() {
+                    if ui
+                        .add(mobile::action(label).selected(self.mobile_page == idx))
+                        .clicked()
+                    {
+                        self.mobile_page = idx;
+                    }
                 }
-            }
+            });
         });
-        ui.separator();
         let mut settings = state.settings.read().clone();
         let mut changed = false;
         let mut engines = false;
         let mut open_models = false;
-        match self.mobile_page {
+        mobile::list(ui, "mobile_settings_content", |ui| match self.mobile_page {
             0 => {
+                ui.label(mobile::title("Apariencia"));
+                ui.label(
+                    egui::RichText::new("Tema y preferencias")
+                        .size(12.0)
+                        .color(palette.muted),
+                );
+                ui.separator();
                 ui.label("Tema");
                 egui::ComboBox::from_id_salt("mobile_theme")
                     .selected_text(match settings.ui.theme {
@@ -66,7 +88,13 @@ impl SettingsPanel {
                     .changed();
             }
             1 => {
-                ui.label("Reconocimiento OCR");
+                ui.label(mobile::title("Reconocimiento OCR"));
+                ui.label(
+                    egui::RichText::new("Motor local y umbrales")
+                        .size(12.0)
+                        .color(palette.muted),
+                );
+                ui.separator();
                 egui::ComboBox::from_id_salt("mobile_ocr_script")
                     .selected_text(if settings.ocr.language.as_deref() == Some("zh") {
                         "Chino"
@@ -100,6 +128,13 @@ impl SettingsPanel {
                 ui.small("Procesamiento local");
             }
             _ => {
+                ui.label(mobile::title("Traducción offline"));
+                ui.label(
+                    egui::RichText::new("Modelos y detección de idioma")
+                        .size(12.0)
+                        .color(palette.muted),
+                );
+                ui.separator();
                 engines |= ui
                     .checkbox(&mut settings.translation.cache_enabled, "Caché local")
                     .changed();
@@ -113,14 +148,17 @@ impl SettingsPanel {
                         settings.translation.source_lang = Language::Spanish;
                     }
                 }
-                if ui.button("Gestionar modelos offline").clicked() {
+                if ui
+                    .add(mobile::primary("Gestionar modelos offline", &palette))
+                    .clicked()
+                {
                     open_models = true;
                 }
                 ui.small(
                     "Los modelos se descargan una vez. Tus textos se traducen en el dispositivo.",
                 );
             }
-        }
+        });
         if changed || engines {
             *state.settings.write() = settings.clone();
             if engines {
@@ -133,26 +171,58 @@ impl SettingsPanel {
         open_models
     }
 
-    pub fn show(&mut self, ui: &mut Ui, state: &AppState, open: &mut bool) {
-        if !*open {
-            return;
-        }
-
+    /// Desktop preferences are an integrated page; edits remain a local draft
+    /// until Save. Cancel and navigation away from the page discard the draft.
+    pub(crate) fn show_desktop(
+        &mut self,
+        ui: &mut Ui,
+        state: &AppState,
+        palette: &super::desktop::Palette,
+    ) {
         if !self.was_open {
             self.temp_settings = state.settings.read().clone();
+            self.desktop_baseline = serde_json::to_value(&self.temp_settings).ok();
+            self.was_open = true;
         }
-        let mut is_open = *open;
-        let mut close_requested = false;
-        egui::Window::new("⚙️ Configuración")
-            .open(&mut is_open)
-            .resizable(true)
-            .default_width(500.0)
-            .show(ui.ctx(), |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    // Traducción
-                    ui.heading("🌐 Traducción");
-                    ui.separator();
-
+        let sections = [
+            (0, "Interfaz"),
+            (1, "Traducción"),
+            (2, "OCR"),
+            #[cfg(feature = "global-hotkeys")]
+            (3, "Atajos"),
+        ];
+        palette.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                for (idx, label) in sections {
+                    if ui
+                        .add(
+                            egui::Button::new(label)
+                                .rounding(8.0)
+                                .selected(self.desktop_page == idx),
+                        )
+                        .clicked()
+                    {
+                        self.desktop_page = idx;
+                    }
+                }
+            });
+        });
+        ui.add_space(8.0);
+        palette.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let (title, subtitle) = match self.desktop_page {
+                1 => ("Traducción", "Motor local, idiomas iniciales y caché."),
+                2 => ("Reconocimiento OCR", "Motor de reconocimiento y umbrales de confianza."),
+                #[cfg(feature = "global-hotkeys")]
+                3 => ("Atajos globales", "Personaliza los accesos rápidos de tu sistema."),
+                _ => ("Apariencia", "Personaliza el aspecto y los controles de RustyTranslate."),
+            };
+            ui.label(egui::RichText::new(title).size(18.0).strong());
+            ui.label(egui::RichText::new(subtitle).size(13.0).color(palette.muted));
+            ui.separator();
+            match self.desktop_page {
+                1 => {
                     ui.label("Motor:");
                     egui::ComboBox::from_id_salt("translation_engine")
                         .selected_text(self.temp_settings.translation.engine.name())
@@ -179,28 +249,20 @@ impl SettingsPanel {
                     ui.add_space(8.0);
                     ui.label("Idioma fuente:");
                     egui::ComboBox::from_id_salt("settings_source")
-                        .selected_text(format!(
-                            "{} {}",
-                            self.temp_settings.translation.source_lang.flag(),
-                            self.temp_settings.translation.source_lang.name()
-                        ))
+                        .selected_text(super::desktop::language_label(self.temp_settings.translation.source_lang))
                         .show_ui(ui, |ui| {
                             for lang in Language::common() {
                                 ui.selectable_value(
                                     &mut self.temp_settings.translation.source_lang,
                                     lang,
-                                    format!("{} {}", lang.flag(), lang.name()),
+                                    super::desktop::language_label(lang),
                                 );
                             }
                         });
 
                     ui.label("Idioma destino:");
                     egui::ComboBox::from_id_salt("settings_target")
-                        .selected_text(format!(
-                            "{} {}",
-                            self.temp_settings.translation.target_lang.flag(),
-                            self.temp_settings.translation.target_lang.name()
-                        ))
+                        .selected_text(super::desktop::language_label(self.temp_settings.translation.target_lang))
                         .show_ui(ui, |ui| {
                             for lang in Language::common() {
                                 if lang == Language::Auto {
@@ -209,7 +271,7 @@ impl SettingsPanel {
                                 ui.selectable_value(
                                     &mut self.temp_settings.translation.target_lang,
                                     lang,
-                                    format!("{} {}", lang.flag(), lang.name()),
+                                    super::desktop::language_label(lang),
                                 );
                             }
                         });
@@ -220,15 +282,12 @@ impl SettingsPanel {
                     );
                     ui.checkbox(
                         &mut self.temp_settings.translation.cache_enabled,
-                        "Cache de traducciones",
+                        "Caché de traducciones",
                     );
 
-                    ui.separator();
 
-                    // OCR
-                    ui.heading("🔍 OCR");
-                    ui.separator();
-
+                }
+                2 => {
                     ui.label("Motor:");
                     egui::ComboBox::from_id_salt("ocr_engine")
                         .selected_text(match self.temp_settings.ocr.engine {
@@ -272,18 +331,28 @@ impl SettingsPanel {
                     ui.label("Motor CPU local (compatible con todos los instaladores)");
                     self.temp_settings.ocr.use_gpu = false;
 
-                    ui.separator();
 
-                    // Interfaz
-                    ui.heading("🎨 Interfaz");
-                    ui.separator();
+                }
+                #[cfg(feature = "global-hotkeys")]
+                3 => {
+                        ui.checkbox(&mut self.temp_settings.hotkeys.enabled,"Activar cuando el sistema lo permita");
+                        for(label,shortcut)in[
+                            ("Traducir portapapeles",&mut self.temp_settings.hotkeys.translate_clipboard),
+                            ("OCR del portapapeles",&mut self.temp_settings.hotkeys.ocr_clipboard),
+                            ("Ayuda de captura",&mut self.temp_settings.hotkeys.capture_screen),
+                            ("Mostrar ventana",&mut self.temp_settings.hotkeys.toggle_window),
+                            ("Intercambiar idiomas",&mut self.temp_settings.hotkeys.swap_languages),
+                        ]{ui.horizontal_wrapped(|ui|{ui.label(label);ui.text_edit_singleline(shortcut);});}
+                        ui.small("Los atajos globales dependen del sistema operativo y pueden no estar disponibles en Wayland.");
 
+                }
+                _ => {
                     ui.label("Tema:");
                     egui::ComboBox::from_id_salt("appearance_theme")
                         .selected_text(match self.temp_settings.ui.theme {
-                            Theme::Light => "☀️ Claro",
-                            Theme::Dark => "🌙 Oscuro",
-                            Theme::System => "💻 Sistema",
+                            Theme::Light => "Claro",
+                            Theme::Dark => "Oscuro",
+                            Theme::System => "Sistema",
                         })
                         .show_ui(ui, |ui| {
                             ui.selectable_value(
@@ -307,57 +376,101 @@ impl SettingsPanel {
                         egui::Slider::new(&mut self.temp_settings.ui.font_size, 10.0..=24.0)
                             .text("Tamaño fuente"),
                     );
-                    ui.checkbox(&mut self.temp_settings.ui.show_toolbar, "Mostrar toolbar");
+                    ui.checkbox(&mut self.temp_settings.ui.show_toolbar, "Mostrar barra lateral");
                     ui.checkbox(
                         &mut self.temp_settings.ui.show_statusbar,
-                        "Mostrar statusbar",
+                        "Mostrar barra de estado",
                     );
                     ui.checkbox(&mut self.temp_settings.ui.animations, "Animaciones");
 
-                    ui.separator();
 
-                    #[cfg(feature="global-hotkeys")]
-                    {
-                        ui.heading("Atajos globales");
-                        ui.checkbox(&mut self.temp_settings.hotkeys.enabled,"Activar cuando el sistema lo permita");
-                        for(label,shortcut)in[
-                            ("Traducir portapapeles",&mut self.temp_settings.hotkeys.translate_clipboard),
-                            ("OCR del portapapeles",&mut self.temp_settings.hotkeys.ocr_clipboard),
-                            ("Ayuda de captura",&mut self.temp_settings.hotkeys.capture_screen),
-                            ("Mostrar ventana",&mut self.temp_settings.hotkeys.toggle_window),
-                            ("Intercambiar idiomas",&mut self.temp_settings.hotkeys.swap_languages),
-                        ]{ui.horizontal(|ui|{ui.label(label);ui.text_edit_singleline(shortcut);});}
-                        ui.small("Los atajos globales dependen del sistema operativo y pueden no estar disponibles en Wayland.");
-                    }
-
-                    // Botones
-                    ui.horizontal(|ui| {
-                        if ui.button("💾 Guardar").clicked() {
-                            if !self.temp_settings.translation.auto_detect && self.temp_settings.translation.source_lang==Language::Auto{
-                                self.temp_settings.translation.source_lang=Language::Spanish;
-                            }
-                            *state.settings.write() = self.temp_settings.clone();
-                            state
-                                .translator
-                                .update_settings(self.temp_settings.translation.clone());
-                            {
-                                let mut ui = state.ui_state.write();
-                                ui.settings_changed = true;
-                                ui.engines_changed = true;
-                            }
-                            close_requested = true;
-                        }
-                        if ui.button("❌ Cancelar").clicked() {
-                            close_requested = true;
-                        }
-                        if ui.button("🔄 Restablecer").clicked() {
-                            self.temp_settings = AppSettings::default();
-                        }
-                    });
-                });
+                }
+            }
+        });
+        ui.add_space(8.0);
+        palette.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                egui::RichText::new(
+                    "Los cambios se aplican al guardar. Si sales de Ajustes, se descartan.",
+                )
+                .size(13.0)
+                .color(palette.muted),
+            );
+            ui.horizontal_wrapped(|ui| {
+                let primary = egui::Button::new(
+                    egui::RichText::new("Guardar cambios")
+                        .strong()
+                        .color(egui::Color32::from_rgb(23, 15, 8)),
+                )
+                .fill(egui::Color32::from_rgb(255, 143, 59))
+                .rounding(8.0)
+                .min_size(egui::vec2(144.0, 40.0));
+                if ui.add(primary).clicked() {
+                    self.save_desktop(state);
+                }
+                if ui.button("Cancelar").clicked() {
+                    self.was_open = false;
+                    self.desktop_baseline = None;
+                    self.desktop_notice = Some("Cambios descartados.");
+                }
+                if ui
+                    .button("Restablecer")
+                    .on_hover_text(
+                        "Restaura valores por defecto en el borrador; guarda para aplicar.",
+                    )
+                    .clicked()
+                {
+                    self.temp_settings = AppSettings::default();
+                    self.desktop_notice =
+                        Some("Valores por defecto preparados. Guarda para aplicar.");
+                }
             });
-        *open = is_open && !close_requested;
-        self.was_open = *open;
+            if let Some(notice) = self.desktop_notice {
+                ui.label(egui::RichText::new(notice).size(13.0).color(palette.accent));
+            }
+        });
+    }
+
+    fn save_desktop(&mut self, state: &AppState) {
+        if !self.temp_settings.translation.auto_detect
+            && self.temp_settings.translation.source_lang == Language::Auto
+        {
+            self.temp_settings.translation.source_lang = Language::Spanish;
+        }
+        *state.settings.write() = self.temp_settings.clone();
+        state
+            .translator
+            .update_settings(self.temp_settings.translation.clone());
+        let mut ui = state.ui_state.write();
+        ui.settings_changed = true;
+        ui.engines_changed = true;
+        self.was_open = false;
+        self.desktop_baseline = None;
+        self.desktop_notice = Some("Cambios guardados.");
+    }
+
+    pub(crate) fn leave_desktop(&mut self) -> bool {
+        if !self.was_open {
+            return false;
+        }
+        let dirty = self.desktop_baseline.as_ref().is_some_and(|baseline| {
+            serde_json::to_value(&self.temp_settings).ok().as_ref() != Some(baseline)
+        });
+        self.was_open = false;
+        self.desktop_baseline = None;
+        self.desktop_notice = None;
+        dirty
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_mobile_page(&mut self, page: usize) {
+        self.mobile_page = page.min(2);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_desktop_page(&mut self, page: usize) {
+        self.desktop_page = page;
     }
 }
 

@@ -209,7 +209,11 @@ jobs:
           version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
           tag="v$version"
           cat > "$RUNNER_TEMP/release-notes.md" <<NOTES
-          RustyTranslate $tag. Seven installers for Windows, Linux, macOS and Android. OCR and translation with installed language models run offline; downloading a language model is an explicit one-time user action.
+          RustyTranslate $tag. Seven installers for Windows, Linux, macOS and Android.
+          - Liquid Glass interface across all five views (Translate, OCR, History, Settings and Offline Models), adapted to desktop and Android with the original logo, light/dark themes, subtle animations and bounded mobile content.
+          - Windows release starts without a console window; local startup diagnostics remain available.
+          - Local OCR, translation, clipboard, history and existing settings/models remain available. OCR and translation with installed language models run offline; downloading a language model is an explicit one-time user action.
+          - Original project source is dual-licensed MIT OR Apache-2.0; third-party models and inference runtimes retain their respective licenses. The project license texts are included in packaged installers.
           Android: signed with ROCANSTUDIO's permanent Android certificate. Previous debug-signed APKs cannot be upgraded in place with a different signature; preserve/export existing data before any manual uninstall. The separately named Pruebas final app can remain installed.
           Windows installers are unsigned; macOS DMGs are ad-hoc signed, not notarized. See SHA256SUMS and release-manifest.json.
           Exact tested source: $SOURCE_SHA

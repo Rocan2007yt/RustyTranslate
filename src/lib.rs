@@ -108,18 +108,51 @@ pub fn android_main(app: android_activity::AndroidApp) {
 }
 
 fn init_logging() {
-    let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info,rustytranslate=debug,eframe=warn,egui=warn"));
+    // Release Windows builds have no console. Keep useful diagnostics in a
+    // local rolling log, but suppress per-frame graphics messages by default.
+    const WINDOWS_RELEASE_FILTER: &str =
+        "info,rustytranslate=info,eframe=warn,egui=warn,wgpu=warn,wgpu_core=warn,wgpu_hal=warn,naga=warn";
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        EnvFilter::new(if cfg!(all(target_os = "windows", not(debug_assertions))) {
+            WINDOWS_RELEASE_FILTER
+        } else {
+            "info,rustytranslate=debug,eframe=warn,egui=warn"
+        })
+    });
 
-    fmt()
+    let subscriber = fmt()
         .with_env_filter(filter)
         .with_target(false)
         .with_thread_ids(true)
         .with_file(true)
         .with_line_number(true)
-        .with_ansi(cfg!(not(target_os = "windows")))
-        .try_init()
-        .ok();
+        .with_ansi(cfg!(not(target_os = "windows")));
+
+    #[cfg(all(target_os = "windows", not(debug_assertions)))]
+    {
+        use tracing_appender::rolling::{RollingFileAppender, Rotation};
+
+        let appender = settings::AppSettings::cache_dir().ok().and_then(|dir| {
+            RollingFileAppender::builder()
+                .rotation(Rotation::DAILY)
+                .filename_prefix("rustytranslate")
+                .filename_suffix("log")
+                .max_log_files(7)
+                .build(dir.join("logs"))
+                .ok()
+        });
+        if let Some(appender) = appender {
+            // Synchronous writes keep startup/panic diagnostics even if the
+            // process exits immediately. Failure to create logs must not
+            // prevent the graphical application from starting.
+            let _ = subscriber.with_writer(appender).try_init();
+        } else {
+            let _ = subscriber.try_init();
+        }
+    }
+
+    #[cfg(not(all(target_os = "windows", not(debug_assertions))))]
+    let _ = subscriber.try_init();
 
     tracing::info!(
         "=== Iniciando RustyTranslate v{} ===",

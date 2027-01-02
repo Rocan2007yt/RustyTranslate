@@ -78,6 +78,8 @@ jobs:
           Copy-Item target/release/rustytranslate.exe windows-payload/
           Copy-Item README.md windows-payload/
           Copy-Item ort-runtime/* windows-payload/
+          Move-Item windows-payload/LICENSE windows-payload/ONNX-Runtime-LICENSE.txt
+          Copy-Item LICENSE, LICENSE-MIT, LICENSE-APACHE windows-payload/
           Copy-Item assets/licenses windows-payload/ -Recurse
           Copy-Item "$env:NSIS_ROOT/COPYING" windows-payload/licenses/NSIS-COPYING.txt
           Get-ChildItem target/release -Filter '*.dll' | Where-Object Name -ne 'rustytranslate.dll' | Copy-Item -Destination windows-payload/
@@ -86,10 +88,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "NSIS compiler exit $LASTEXITCODE" }
           if (-not (Test-Path "dist/$pkg-Setup.exe")) { throw 'Setup.exe missing' }
           Expand-Archive "dist/$pkg-portable.zip" -DestinationPath "$env:RUNNER_TEMP\rustytranslate-portable" -Force
+          foreach ($license in @('LICENSE', 'LICENSE-MIT', 'LICENSE-APACHE')) {
+            if ((Get-FileHash $license).Hash -ne (Get-FileHash (Join-Path "$env:RUNNER_TEMP\rustytranslate-portable" $license)).Hash) { throw "Portable ZIP license mismatch: $license" }
+          }
           if (-not (Test-Path "$env:RUNNER_TEMP\rustytranslate-portable\rustytranslate.exe") -or -not (Test-Path "$env:RUNNER_TEMP\rustytranslate-portable\onnxruntime.dll")) { throw 'Portable ZIP missing exe or runtime' }
           Remove-Item Env:ORT_DYLIB_PATH -ErrorAction SilentlyContinue
-          & "$env:RUNNER_TEMP\rustytranslate-portable\rustytranslate.exe" --self-test --require-translation
-          if ($LASTEXITCODE -ne 0) { throw 'Portable executable self-test failed' }
+          $portableExe = "$env:RUNNER_TEMP\rustytranslate-portable\rustytranslate.exe"
+          python scripts/verify_windows_gui.py $portableExe
+          if ($LASTEXITCODE -ne 0) { throw 'Portable executable is not a GUI application' }
+          # PowerShell can return immediately for GUI executables. Always wait
+          # for the actual process, check its exit code and its success marker.
+          $test = Start-Process -FilePath $portableExe -ArgumentList @('--self-test','--require-translation') -Wait -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP/portable-self-test.log" -RedirectStandardError "$env:RUNNER_TEMP/portable-self-test.err"
+          Get-Content "$env:RUNNER_TEMP/portable-self-test.log"
+          Get-Content "$env:RUNNER_TEMP/portable-self-test.err"
+          if ($test.ExitCode -ne 0 -or -not (Select-String -Quiet -SimpleMatch 'RustyTranslate package smoke test complete' "$env:RUNNER_TEMP/portable-self-test.log")) { throw 'Portable executable self-test failed' }
       - name: Smoke install and uninstall
         shell: pwsh
         run: |
@@ -100,9 +112,16 @@ jobs:
           $appdir = Join-Path $env:LOCALAPPDATA 'Programs\RustyTranslate'
           $exe = Join-Path $appdir 'rustytranslate.exe'
           if (-not (Test-Path $exe) -or -not (Test-Path (Join-Path $appdir 'onnxruntime.dll'))) { throw 'App or runtime not installed' }
+          foreach ($license in @('LICENSE', 'LICENSE-MIT', 'LICENSE-APACHE')) {
+            if ((Get-FileHash $license).Hash -ne (Get-FileHash (Join-Path $appdir $license)).Hash) { throw "Installed license mismatch: $license" }
+          }
           Remove-Item Env:ORT_DYLIB_PATH -ErrorAction SilentlyContinue
-          & $exe --self-test --require-translation
-          if ($LASTEXITCODE -ne 0) { throw 'Installed executable self-test failed' }
+          python scripts/verify_windows_gui.py $exe
+          if ($LASTEXITCODE -ne 0) { throw 'Installed executable is not a GUI application' }
+          $test = Start-Process -FilePath $exe -ArgumentList @('--self-test','--require-translation') -Wait -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP/installed-self-test.log" -RedirectStandardError "$env:RUNNER_TEMP/installed-self-test.err"
+          Get-Content "$env:RUNNER_TEMP/installed-self-test.log"
+          Get-Content "$env:RUNNER_TEMP/installed-self-test.err"
+          if ($test.ExitCode -ne 0 -or -not (Select-String -Quiet -SimpleMatch 'RustyTranslate package smoke test complete' "$env:RUNNER_TEMP/installed-self-test.log")) { throw 'Installed executable self-test failed' }
           $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'RustyTranslate/RustyTranslate.lnk'
           if (-not (Test-Path $shortcut)) { throw 'Start menu shortcut missing' }
           $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.rustytranslate.app'
@@ -163,7 +182,7 @@ jobs:
           mkdir -p dist deb-stage/DEBIAN deb-stage/usr/bin deb-stage/usr/share/applications deb-stage/usr/share/pixmaps deb-stage/usr/lib/rustytranslate deb-stage/usr/share/doc/rustytranslate
           install -m755 target/release/rustytranslate deb-stage/usr/bin/rustytranslate
           install -m644 ort-runtime/*.so deb-stage/usr/lib/rustytranslate/
-          install -m644 assets/licenses/* deb-stage/usr/share/doc/rustytranslate/
+          install -m644 assets/licenses/* LICENSE LICENSE-MIT LICENSE-APACHE deb-stage/usr/share/doc/rustytranslate/
 
           install -m644 assets/icons/icon.png deb-stage/usr/share/pixmaps/rustytranslate.png
           cat > deb-stage/usr/share/applications/rustytranslate.desktop <<'EOF'
@@ -186,6 +205,9 @@ jobs:
           dpkg-deb --info "dist/RustyTranslate-v${version}-linux-x64.deb"
           dpkg-deb --contents "dist/RustyTranslate-v${version}-linux-x64.deb"
           dpkg-deb -x "dist/RustyTranslate-v${version}-linux-x64.deb" "$RUNNER_TEMP/deb-extracted"
+          for license in LICENSE LICENSE-MIT LICENSE-APACHE; do
+            cmp "$license" "$RUNNER_TEMP/deb-extracted/usr/share/doc/rustytranslate/$license"
+          done
           # No network access, and use only the runtime bundled in the DEB payload.
           sudo -E unshare --net env -u ORT_DYLIB_PATH RUSTYTRANSLATE_TEST_TRANSLATION_MODELS="$RUNNER_TEMP/model-fixtures" "$RUNNER_TEMP/deb-extracted/usr/bin/rustytranslate" --self-test --require-translation
       - name: Smoke actual Linux desktop window
@@ -238,13 +260,16 @@ jobs:
           export LDAI_OUTPUT="RustyTranslate-v${version}-linux-x64.AppImage"
           mkdir -p appimage-icons RustyTranslate.AppDir/usr/lib RustyTranslate.AppDir/usr/share/doc/rustytranslate
           cp ort-runtime/*.so RustyTranslate.AppDir/usr/lib/
-          cp assets/licenses/* RustyTranslate.AppDir/usr/share/doc/rustytranslate/
+          cp assets/licenses/* LICENSE LICENSE-MIT LICENSE-APACHE RustyTranslate.AppDir/usr/share/doc/rustytranslate/
           convert assets/icons/icon.png -resize 512x512 appimage-icons/rustytranslate.png
           test "$(identify -format '%wx%h' appimage-icons/rustytranslate.png)" = 512x512
           ./linuxdeploy-x86_64.AppImage --appdir RustyTranslate.AppDir --executable target/release/rustytranslate --desktop-file deb-stage/usr/share/applications/rustytranslate.desktop --icon-file appimage-icons/rustytranslate.png --output appimage
           test -s "$LDAI_OUTPUT"
           mv "$LDAI_OUTPUT" dist/
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/dist/$LDAI_OUTPUT" --appimage-extract >/dev/null && test -x squashfs-root/AppRun && test -x squashfs-root/usr/bin/rustytranslate && test -s squashfs-root/usr/lib/libonnxruntime.so)
+          for license in LICENSE LICENSE-MIT LICENSE-APACHE; do
+            cmp "$license" "$RUNNER_TEMP/squashfs-root/usr/share/doc/rustytranslate/$license"
+          done
           sudo -E unshare --net env -u ORT_DYLIB_PATH RUSTYTRANSLATE_TEST_TRANSLATION_MODELS="$RUNNER_TEMP/model-fixtures" "$RUNNER_TEMP/squashfs-root/AppRun" --self-test --require-translation
       - uses: actions/upload-artifact@v6
         with:
@@ -306,7 +331,7 @@ jobs:
           binary="$app/Contents/MacOS/rustytranslate"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks" dist
           install -m755 ort-runtime/libonnxruntime.dylib "$app/Contents/Frameworks/"
-          install -m644 assets/licenses/* "$app/Contents/Resources/"
+          install -m644 assets/licenses/* LICENSE LICENSE-MIT LICENSE-APACHE "$app/Contents/Resources/"
           test "$(lipo -archs "$app/Contents/Frameworks/libonnxruntime.dylib")" = "${{ matrix.macho }}"
           install -m 755 target/${{ matrix.target }}/release/rustytranslate "$binary"
           install -m 644 assets/icons/rustytranslate.icns "$app/Contents/Resources/rustytranslate.icns"
@@ -361,6 +386,9 @@ jobs:
             hdiutil detach -force "$mount"
           }
           trap 'detach_validation_mount || true' EXIT
+          for license in LICENSE LICENSE-MIT LICENSE-APACHE; do
+            cmp "$license" "$mount/RustyTranslate.app/Contents/Resources/$license"
+          done
           env -u ORT_DYLIB_PATH "$mount/RustyTranslate.app/Contents/MacOS/rustytranslate" --self-test --require-translation
           detach_validation_mount
           trap - EXIT
@@ -407,7 +435,7 @@ jobs:
           python3 scripts/fetch_latin_ocr.py latin-ocr
           echo "RUSTYTRANSLATE_LATIN_MODEL_DIR=$GITHUB_WORKSPACE/latin-ocr" >> "$GITHUB_ENV"
           mkdir -p android/app/src/main/assets/licenses
-          cp assets/licenses/* android/app/src/main/assets/licenses/
+          cp assets/licenses/* LICENSE LICENSE-MIT LICENSE-APACHE android/app/src/main/assets/licenses/
           readelf -h android/app/src/main/jniLibs/arm64-v8a/libonnxruntime.so | grep 'Machine:.*AArch64'
       - name: Cross-compile ARM64 Rust library
         run: |
@@ -444,6 +472,9 @@ jobs:
           if grep -q "^application-debuggable" apk-badging.txt; then echo "Candidate is debuggable" >&2; exit 1; fi
           grep "launchable-activity: name='com.rustytranslate.app.RustyTranslateActivity'" apk-badging.txt
           unzip -t "$APK"
+          for license in LICENSE LICENSE-MIT LICENSE-APACHE; do
+            unzip -p "$APK" "assets/licenses/$license" | cmp "$license" -
+          done
           unzip -p "$APK" lib/arm64-v8a/libonnxruntime.so > "$RUNNER_TEMP/ort-android.so"
           readelf -h "$RUNNER_TEMP/ort-android.so" | grep 'Machine:.*AArch64'
           unzip -p "$APK" lib/arm64-v8a/librustytranslate.so > "$RUNNER_TEMP/rustytranslate-apk.so"
